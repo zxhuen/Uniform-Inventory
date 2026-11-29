@@ -1,675 +1,970 @@
-# School Uniform Inventory Management System
-## Database Design Documentation
+# School Sales, Procurement, and Inventory System
+
+## Database Tables and Business Workflows
+
+> **Purpose:** This document explains the purpose of each table, how the
+> records relate to one another, and how the main business workflows
+> move through the system.
+>
+> **Scope:** This is a design document based on the workflow decisions
+> discussed so far. It is not a substitute for the final DBML schema or
+> confirmation of the accounting office's business rules. Column names
+> and data types should be reconciled with the final schema before
+> implementation.
+
+------------------------------------------------------------------------
+
+## 1. System overview
+
+The application is not only an inventory tracker. It coordinates several
+connected business processes:
+
+1.  Product catalog management
+2.  Student records
+3.  Sales orders and payments
+4.  Order fulfillment and product releases
+5.  Stock requests to the main branch
+6.  Physical stock receiving
+7.  Inventory balances and movement history
+8.  Operational reporting and audit history
+
+The central design principle is to preserve the difference between
+**what was requested or purchased** and **what physically happened**.
+
+Examples:
+
+-   A student order records what the student purchased. A release
+    records what the student actually received.
+-   A stock order records what the school requested from the main
+    branch. A stock receipt records what physically arrived.
+-   The inventory table stores the current balance. Inventory movements
+    explain why that balance changed.
+
+This separation makes partial fulfillment, partial deliveries,
+corrections, and historical reporting possible.
+
+### High-level relationship
+
+``` text
+users ───────────────┐
+                     ├── sales_orders ── sales_order_items
+students ────────────┘         │                   │
+                               ├── sales_payments  │
+                               │                   │
+                               └── sales_releases ─┴── sales_release_items
+                                                               │
+                                                               │
+categories ── products ── product_variants ── inventory        │
+                                  │              │              │
+                                  │              └──────────────┤
+                                  │                             │
+                                  ├── stock_order_items         │
+                                  │          │                  │
+                                  │      stock_orders           │
+                                  │          │                  │
+                                  │      stock_receipts         │
+                                  │          │                  │
+                                  └── stock_receipt_items ──────┘
+                                               │
+                                        inventory_movements
+```
+
+The diagram is conceptual. The final foreign keys should be defined
+explicitly in the schema.
+
+------------------------------------------------------------------------
 
-**Document Type:** Database Design Specification  
-**Version:** 2.0  
-**Status:** Revised Design — Pending Client Validation
+## 2. Core entities and tables
+
+## 2.1 `users`
 
----
+**Purpose:** Stores the application's staff or user accounts.
 
-# 1. System Overview
+Existing table:
 
-The School Uniform Inventory Management System manages the school's uniform catalog, inventory, student purchases, payment tracking, supplier procurement, supplier deliveries, and uniform collection.
+  Column           Purpose
+  ---------------- ------------------------
+  `id`             UUID primary key
+  `email`          User email
+  `display_name`   Display name
+  `avatar_url`     Optional profile image
+  `created_at`     Creation timestamp
+  `updated_at`     Last update timestamp
 
-The system is intended for school personnel. Students do not place orders online or maintain system accounts. Personnel create orders, process payments, manage inventory, and release uniforms to students.
+Other tables can reference `users.id` to identify who performed an
+operation.
+
+Examples:
+
+-   `sales_orders.created_by`
+-   `sales_payments.received_by`
+-   `sales_releases.released_by`
+-   `stock_orders.created_by`
 
-The database is designed to maintain historical transaction records while tracking the school's current inventory.
+Do not create a second staff/users table if this existing table already
+serves that purpose.
 
-An important distinction in this design is the separation between supplier procurement and student fulfillment:
+## 2.2 `students`
 
-- Suppliers may deliver stock partially across multiple deliveries.
-- Students must receive their complete uniform orders together.
-- Inventory reservations are made only when the entire student order can be fulfilled.
+**Purpose:** Stores the students who can make purchases.
 
-## Core Modules
+Existing table:
 
-1. User Management
-2. Student Records
-3. Product Catalog
-4. Uniform Sales and Orders
-5. Payment Tracking
-6. Stock Procurement
-7. Supplier Stock Receiving
-8. Inventory Movements
+  Column             Purpose
+  ------------------ -------------------------
+  `student_id`       Integer primary key
+  `last_name`        Student last name
+  `first_name`       Student first name
+  `middle_initial`   Optional middle initial
+  `strand`           Student's strand
+  `created_at`       Creation timestamp
+  `updated_at`       Last update timestamp
 
----
+A sales order references the student who made the purchase.
 
-# 2. Database Structure
+The student's current strand can help staff identify the appropriate
+products, but historical sales items should preserve enough product
+information to remain understandable if catalog information changes
+later.
 
-## 2.1 Users
+## 2.3 `categories`
 
-**Table:** `users`
+**Purpose:** Groups products into broad types.
 
-Stores the system users who operate the application.
+Examples:
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID | Primary key |
-| email | VARCHAR(255) | Unique user email |
-| display_name | VARCHAR(255) | User's display name |
-| avatar_url | TEXT | Optional profile image |
-| created_at | TIMESTAMP | Account creation timestamp |
-| updated_at | TIMESTAMP | Last update timestamp |
+-   Uniforms
+-   Books
+-   Accessories
 
-**Responsibilities:**
-- Identify personnel performing system operations.
-- Associate orders and inventory transactions with responsible personnel.
-- Provide accountability for operational activities.
+A category is not the same as a strand. A strand identifies which
+academic program a product belongs to; a category identifies what kind
+of product it is.
 
-## 2.2 Students
+## 2.4 `products`
 
-**Table:** `students`
+**Purpose:** Represents the catalog-level product.
 
-Stores student information used when creating uniform orders.
+Examples:
 
-| Column | Type | Description |
-|---|---|---|
-| student_id | INTEGER | Primary key / student identifier |
-| last_name | VARCHAR(100) | Student's last name |
-| first_name | VARCHAR(100) | Student's first name |
-| middle_initial | VARCHAR(10) | Optional middle initial |
-| strand | VARCHAR(50) | Student's academic strand |
-| created_at | TIMESTAMP | Record creation timestamp |
-| updated_at | TIMESTAMP | Last update timestamp |
+-   BMMA Polo
+-   BMMA Pants
+-   BSIT Polo
+-   BSIT Pants
+-   General school notebook
 
-**Responsibilities:**
-- Identify students purchasing uniforms.
-- Associate uniform orders with the correct student.
-- Store the student's academic strand for reference.
+Suggested conceptual fields:
 
-Students do not need user accounts because purchases are processed by school personnel.
+  Field                        Purpose
+  ---------------------------- ----------------------------------------------------------
+  `id`                         Product primary key
+  `category_id`                Product category
+  `name`                       Product name
+  `strand`                     Optional strand association for strand-specific products
+  `description`                Optional product description
+  `is_active`                  Whether the product is available for new transactions
+  `created_at`, `updated_at`   Timestamps
 
-## 2.3 Product Catalog
+Each strand-specific uniform piece is its own product. For example, BMMA
+Polo and BSIT Polo are separate products, not one generic Polo product
+with strand treated as a size variant.
 
-### Table: `sizes`
+For products that do not belong to a strand, `strand` can be null.
 
-Stores available uniform sizes.
+## 2.5 `product_variants`
 
-| Column | Type | Description |
-|---|---|---|
-| id | INTEGER | Primary key |
-| name | VARCHAR(10) | Unique size name |
+**Purpose:** Represents a separately identifiable and stockable version
+of a product.
 
-### Table: `uniform_products`
+Examples:
 
-Stores the school's uniform products and their inventory quantities.
+-   BMMA Polo / Male / Small
+-   BMMA Polo / Male / Medium
+-   BMMA Polo / Female / Medium
 
-| Column | Type | Description |
-|---|---|---|
-| id | INTEGER | Primary key |
-| strand | VARCHAR(50) | Applicable academic strand |
-| gender | VARCHAR(20) | Product gender classification |
-| name | VARCHAR(100) | Product name |
-| size_id | INTEGER | Foreign key referencing `sizes.id` |
-| price | DECIMAL(10,2) | Current product price |
-| on_hand_quantity | INTEGER | Physical stock currently held |
-| reserved_quantity | INTEGER | Stock committed to paid orders awaiting collection |
-| is_active | BOOLEAN | Whether the product is available in the catalog |
-| created_at | TIMESTAMP | Record creation timestamp |
-| updated_at | TIMESTAMP | Last update timestamp |
+Suggested conceptual fields:
 
-**Responsibilities:**
-- Maintain the uniform product catalog.
-- Store current product prices.
-- Track physical and reserved inventory.
-- Allow products to be deactivated without deleting historical records.
+  Field                        Purpose
+  ---------------------------- -----------------------------------------------------
+  `id`                         Variant primary key
+  `product_id`                 Parent product
+  `sku`                        Unique stock-keeping identifier
+  `gender`                     Optional attribute
+  `size_id` or `size`          Optional size
+  `is_active`                  Whether the variant can be used in new transactions
+  `created_at`, `updated_at`   Timestamps
 
-**Inventory calculation:**
+A variant is the unit that inventory tracks. If Male Medium and Female
+Medium are stocked separately, they need separate variants.
 
-`available_quantity = on_hand_quantity - reserved_quantity`
+Avoid building a generic attribute engine unless the actual product
+requirements justify it.
 
-Available quantity represents physical stock that has not already been committed to student orders.
+## 2.6 `inventory`
 
-The inventory columns must be updated transactionally.
+**Purpose:** Stores the current inventory balance for each product
+variant.
 
-The following conditions must always hold:
+Suggested conceptual fields:
 
-- `on_hand_quantity >= 0`
-- `reserved_quantity >= 0`
-- `reserved_quantity <= on_hand_quantity`
+  -----------------------------------------------------------------------
+  Field                               Purpose
+  ----------------------------------- -----------------------------------
+  `id`                                Inventory record primary key
 
-**Product uniqueness:**
+  `product_variant_id`                Variant being tracked; normally
+                                      unique
 
-The combination of `strand`, `gender`, `name`, and `size_id` is unique.
+  `on_hand_quantity`                  Physical quantity currently held
 
-This prevents duplicate catalog entries for the same product variation.
+  `reserved_quantity`                 Quantity committed to orders but
+                                      not yet handed over
 
----
+  `reorder_level`                     Optional threshold for
+                                      replenishment
 
-# 3. Uniform Sales and Orders
+  `updated_at`                        Last balance update
+  -----------------------------------------------------------------------
 
-## 3.1 Uniform Orders
+Important calculations:
 
-**Table:** `uniform_orders`
+``` text
+available_quantity = on_hand_quantity - reserved_quantity
+```
 
-Represents a student's uniform purchase.
+Definitions:
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID | Primary key |
-| student_id | INTEGER | Foreign key referencing `students.student_id` |
-| created_by | UUID | Foreign key referencing `users.id` |
-| reference_number | VARCHAR(50) | Unique order reference |
-| total_amount | DECIMAL(10,2) | Total order amount |
-| payment_status | ENUM | Payment state |
-| fulfillment_status | ENUM | Order fulfillment state |
-| created_at | TIMESTAMP | Order creation timestamp |
-| updated_at | TIMESTAMP | Last update timestamp |
-| paid_at | TIMESTAMP | Payment timestamp |
-| released_at | TIMESTAMP | Collection/release timestamp |
+-   **On hand:** Physical stock at the school, including reserved items.
+-   **Reserved:** Stock committed to orders but still physically
+    present.
+-   **Available:** Stock that is not already committed.
 
-### Payment Status
+A reservation does not mean stock physically entered or left the
+building. Therefore, reserving stock does not create an inventory
+movement.
 
-| Status | Description |
-|---|---|
-| unpaid | Payment has not been completed |
-| paid | Payment has been completed |
-| refunded | Payment has been refunded |
+Useful constraints:
 
-### Fulfillment Status
+``` text
+on_hand_quantity >= 0
+reserved_quantity >= 0
+reserved_quantity <= on_hand_quantity
+```
 
-| Status | Description |
-|---|---|
-| pending | Order has not yet been paid |
-| awaiting_stock | Order is paid, but complete stock is unavailable |
-| ready_for_pickup | All order items are available and reserved |
-| released | The complete order has been handed over to the student |
+## 2.7 `sales_orders`
 
-Payment and fulfillment are separate processes.
+**Purpose:** Represents a student's purchase transaction.
 
-A student may pay for an order even when the school does not currently have enough inventory to fulfill the entire order.
+A sales order is the header for the entire purchase. It identifies the
+student, the staff member who created it, and the order-level
+information.
 
-In that situation, the order remains `awaiting_stock` until sufficient stock becomes available.
+Suggested conceptual fields:
 
-**Important:** An order must never be partially released. All order items must be available and reserved before the order can be released.
+  Field                        Purpose
+  ---------------------------- ------------------------------------
+  `id`                         Sales order UUID
+  `reference_number`           Human-readable unique order number
+  `student_id`                 Student who made the purchase
+  `created_by`                 Staff user who created the order
+  `payment_status`             Payment state
+  `fulfillment_status`         Fulfillment state
+  `total_amount`               Order total
+  `created_at`, `updated_at`   Timestamps
 
-## 3.2 Uniform Order Items
+Payment and fulfillment are separate concepts.
 
-**Table:** `uniform_order_items`
+For example, an order can be fully paid while some products are still
+unavailable. Do not use payment status to represent whether products
+have been handed over.
 
-Stores the individual products included in an order.
+## 2.8 `sales_order_items`
 
-| Column | Type | Description |
-|---|---|---|
-| id | INTEGER | Primary key |
-| order_id | UUID | Foreign key referencing `uniform_orders.id` |
-| product_id | INTEGER | Foreign key referencing `uniform_products.id` |
-| product_name_snapshot | VARCHAR(100) | Product name at purchase time |
-| size_snapshot | VARCHAR(10) | Product size at purchase time |
-| unit_price_snapshot | DECIMAL(10,2) | Product price at purchase time |
-| quantity | INTEGER | Purchased quantity |
-| amount | DECIMAL(10,2) | Total amount for the item |
+**Purpose:** Stores the individual products and quantities purchased in
+a sales order.
 
-**Why snapshots are necessary:**
+Example: a student purchases 10 BMMA Polo uniforms and 5 BMMA Pants. The
+order has two item rows.
 
-Product names, sizes, and prices may change over time. Historical orders must preserve the information that was valid when the purchase occurred.
+Suggested conceptual fields:
 
-Changing a product's current price must not modify the price of an existing order.
+  Field                     Purpose
+  ------------------------- --------------------------------
+  `id`                      Order item primary key
+  `sales_order_id`          Parent sales order
+  `product_variant_id`      Purchased variant
+  `product_name_snapshot`   Product name at purchase time
+  `sku_snapshot`            SKU at purchase time
+  `size_snapshot`           Optional size at purchase time
+  `unit_price`              Price at purchase time
+  `quantity`                Quantity purchased
+  `amount`                  Line total
+  `created_at`              Creation timestamp
 
-**Amount calculation:**
+**Why preserve snapshots?**
 
-`amount = unit_price_snapshot × quantity`
+The order should remain understandable even if the product name, SKU,
+size label, or current catalog price changes later. The unit price
+snapshot is especially important: historical orders must not silently
+change when the current product price changes.
 
-The order total should be calculated from its order items.
+The original ordered quantity must remain unchanged. Do not overwrite it
+with the remaining quantity.
 
-The combination of `order_id` and `product_id` is unique to avoid duplicate product entries in the same order.
+## 2.9 `sales_payments`
 
----
+**Purpose:** Records money collected for a sales order.
 
-# 4. Stock Procurement
+Suggested conceptual fields:
 
-## 4.1 Stock Orders
+  Field                 Purpose
+  --------------------- ------------------------------------
+  `id`                  Payment primary key
+  `sales_order_id`      Related sales order
+  `amount`              Amount collected
+  `payment_method`      Cash or another accepted method
+  `payment_reference`   Optional external/reference number
+  `received_by`         Staff user who accepted payment
+  `paid_at`             Time payment was received
+  `created_at`          Creation timestamp
 
-**Table:** `stock_orders`
+Keeping payments as separate records provides a transaction history and
+allows multiple payment entries if the business later permits partial
+payments.
 
-Represents a procurement order placed with a supplier.
+The exact payment-status rules must match the accounting office's
+policy. If partial payments are allowed, a `partially_paid` state may be
+needed. Refund handling should also be explicitly designed rather than
+simply deleting or overwriting the original payment.
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID | Primary key |
-| reference_number | VARCHAR(50) | Unique procurement reference |
-| created_by | UUID | Foreign key referencing `users.id` |
-| status | ENUM | Procurement status |
-| ordered_at | TIMESTAMP | Date the stock was ordered |
-| updated_at | TIMESTAMP | Last update timestamp |
+## 2.10 `sales_releases`
 
-### Stock Order Status
+**Purpose:** Records each occasion on which products are handed over to
+a student.
 
-| Status | Description |
-|---|---|
-| ordered | Procurement order has been placed, with no stock received yet |
-| partially_received | Some quantities have been received, but outstanding quantities remain |
-| received | All ordered quantities have been received |
-| cancelled | Remaining procurement quantities have been cancelled |
+A sales order can have multiple release records.
 
-A procurement order can have multiple supplier deliveries.
+Suggested conceptual fields:
 
-For example, the school orders 10 uniforms:
+  Field              Purpose
+  ------------------ --------------------------------------
+  `id`               Release UUID
+  `sales_order_id`   Sales order being fulfilled
+  `released_by`      Staff user who performed the release
+  `released_at`      Actual release time
+  `notes`            Optional notes
+  `created_at`       Creation timestamp
 
-- First delivery: 6 uniforms.
-- Second delivery: 2 uniforms.
-- Third delivery: 2 uniforms.
+Do **not** make `sales_order_id` unique if partial releases are allowed.
+One order may be fulfilled through several release events.
 
-The procurement order remains `partially_received` until all 10 uniforms have been received.
+## 2.11 `sales_release_items`
 
-The status becomes `received` only when every procurement item has been completely received.
+**Purpose:** Records exactly which order items and quantities were
+handed over during each release event.
 
-A procurement order can also be cancelled before completion. Previously received stock remains in inventory; cancelling the remaining quantities must not reverse earlier receipts.
+Suggested conceptual fields:
 
-## 4.2 Stock Order Items
+  Field                   Purpose
+  ----------------------- -------------------------------
+  `id`                    Release item primary key
+  `sales_release_id`      Parent release
+  `sales_order_item_id`   Original purchased order item
+  `quantity_released`     Quantity handed over
+  `created_at`            Creation timestamp
 
-**Table:** `stock_order_items`
+This table is necessary for partial releases.
 
-Stores the products and quantities included in a procurement order.
+Example:
 
-| Column | Type | Description |
-|---|---|---|
-| id | INTEGER | Primary key |
-| stock_order_id | UUID | Foreign key referencing `stock_orders.id` |
-| product_id | INTEGER | Foreign key referencing `uniform_products.id` |
-| ordered_quantity | INTEGER | Total quantity ordered from the supplier |
+A student purchases 10 uniforms.
 
-The combination of `stock_order_id` and `product_id` is unique.
+  Release                Quantity released
+  -------------------- -------------------
+  Release 1                              6
+  Release 2                              2
+  **Total released**                 **8**
 
-The ordered quantity represents the total quantity expected from the supplier.
+Remaining quantity:
 
-It must not be confused with the quantity already received.
+``` text
+remaining_quantity = ordered_quantity - total_released_quantity
+remaining_quantity = 10 - 8
+remaining_quantity = 2
+```
 
----
+The original order item continues to say that 10 were purchased. Release
+item rows provide the history of what was handed over.
 
-# 5. Supplier Stock Receiving
+The backend must prevent the cumulative released quantity from exceeding
+the ordered quantity.
 
-## 5.1 Stock Receipts
+## 2.12 `stock_orders`
 
-**Table:** `stock_receipts`
+**Purpose:** Represents a stock request/order sent to the main branch.
 
-Represents an individual delivery received from a supplier.
+This is the request document, not proof that the requested stock has
+arrived.
 
-One procurement order can have multiple stock receipts.
+Suggested fields:
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID | Primary key |
-| stock_order_id | UUID | Foreign key referencing `stock_orders.id` |
-| reference_number | VARCHAR(50) | Unique receipt reference |
-| received_by | UUID | Foreign key referencing `users.id` |
-| received_at | TIMESTAMP | Actual delivery receiving timestamp |
-| notes | TEXT | Optional receiving notes |
-| created_at | TIMESTAMP | Record creation timestamp |
+  Field                Purpose
+  -------------------- ------------------------------
+  `id`                 Stock order UUID
+  `reference_number`   Unique stock order reference
+  `created_by`         User who created the request
+  `status`             Receiving progress
+  `ordered_at`         When the request was created
+  `updated_at`         Last update timestamp
 
-**Responsibilities:**
-- Record individual supplier deliveries.
-- Associate deliveries with their original procurement order.
-- Identify personnel responsible for receiving stock.
-- Maintain a historical record of each delivery.
+A stock order can contain many requested product variants.
 
-## 5.2 Stock Receipt Items
+## 2.13 `stock_order_items`
 
-**Table:** `stock_receipt_items`
+**Purpose:** Stores each product variant and quantity requested in a
+stock order.
 
-Stores the actual quantities received in an individual delivery.
+Suggested fields:
 
-| Column | Type | Description |
-|---|---|---|
-| id | INTEGER | Primary key |
-| stock_receipt_id | UUID | Foreign key referencing `stock_receipts.id` |
-| stock_order_item_id | INTEGER | Foreign key referencing `stock_order_items.id` |
-| received_quantity | INTEGER | Actual quantity received in this delivery |
+  Field                  Purpose
+  ---------------------- ------------------------------------
+  `id`                   Stock order item primary key
+  `stock_order_id`       Parent stock order
+  `product_variant_id`   Requested variant
+  `ordered_quantity`     Original requested quantity
+  `unit_cost`            Optional procurement cost snapshot
+  `created_at`           Creation timestamp
 
-The combination of `stock_receipt_id` and `stock_order_item_id` is unique.
+A useful uniqueness rule is one row per variant per stock order:
 
-This prevents duplicate entries for the same procurement item within one receiving record.
+``` text
+UNIQUE(stock_order_id, product_variant_id)
+```
 
-### Receiving Quantity Calculation
+The original `ordered_quantity` must not be reduced when deliveries
+arrive. It records what was requested.
 
-The total received quantity is calculated from all associated receipt items.
+## 2.14 `stock_receipts`
 
-`total_received_quantity = SUM(received_quantity)`
+**Purpose:** Records an actual delivery received from the main branch.
 
-The remaining quantity is:
+A stock order can have multiple receipts because the main branch may
+deliver the requested products in separate batches.
 
-`outstanding_quantity = ordered_quantity - total_received_quantity`
+Suggested conceptual fields:
 
-**Example:**
+  Field              Purpose
+  ------------------ --------------------------------------
+  `id`               Receipt UUID
+  `stock_order_id`   Stock order being fulfilled
+  `received_by`      Staff user who accepted the delivery
+  `received_at`      Actual receiving time
+  `notes`            Optional delivery notes
+  `created_at`       Creation timestamp
 
-| Delivery | Received | Total Received | Outstanding |
-|---|---:|---:|---:|
-| First | 6 | 6 | 4 |
-| Second | 2 | 8 | 2 |
-| Third | 2 | 10 | 0 |
+## 2.15 `stock_receipt_items`
 
-The system must prevent the cumulative received quantity from exceeding the original ordered quantity.
+**Purpose:** Records the actual quantity received for a specific stock
+order item during a particular delivery.
 
-Receipt records must not be deleted or modified through ordinary application operations after inventory has been updated.
+Suggested fields:
 
----
+  Field                   Purpose
+  ----------------------- -------------------------------
+  `id`                    Receipt item primary key
+  `stock_receipt_id`      Parent receipt
+  `stock_order_item_id`   Original requested stock item
+  `received_quantity`     Quantity physically received
+  `created_at`            Creation timestamp
 
-# 6. Inventory Movements
+The relationship to `stock_order_item_id` lets the system compare actual
+deliveries with the original request.
 
-**Table:** `inventory_movements`
+Example:
 
-Maintains an audit trail of inventory changes.
+A stock order requests:
 
-| Column | Type | Description |
-|---|---|---|
-| id | UUID | Primary key |
-| product_id | INTEGER | Foreign key referencing `uniform_products.id` |
-| movement_type | ENUM | Type of inventory transaction |
-| quantity | INTEGER | Signed quantity change |
-| uniform_order_item_id | INTEGER | Optional reference to a sales order item |
-| stock_receipt_item_id | INTEGER | Optional reference to a supplier receipt item |
-| created_by | UUID | Foreign key referencing `users.id` |
-| notes | TEXT | Optional transaction notes |
-| created_at | TIMESTAMP | Transaction timestamp |
+  Product          Ordered quantity
+  -------------- ------------------
+  BMMA uniform                   20
+  BSIT uniform                   20
 
-### Movement Types
+The main branch initially delivers only 10 BSIT uniforms.
 
-| Type | Description | Quantity |
-|---|---|---|
-| stock_in | Inventory received from supplier | Positive |
-| sale | Inventory deducted after complete student collection | Negative |
-| adjustment | Manual inventory correction | Positive or negative |
+First receipt:
 
-### Inventory Movement Examples
+  Product          Received quantity
+  -------------- -------------------
+  BSIT uniform                    10
 
-| Operation | Movement Type | Quantity |
-|---|---|---:|
-| Receive 6 shirts | stock_in | +6 |
-| Receive another 4 shirts | stock_in | +4 |
-| Release 3 shirts to a student | sale | -3 |
-| Correct inventory discrepancy | adjustment | +5 or -5 |
+The stock order is now partially received. The remaining quantities are
+calculated from the original request:
 
-**Important distinction:**
+  Product          Ordered   Received so far   Remaining
+  -------------- --------- ----------------- -----------
+  BMMA uniform          20                 0          20
+  BSIT uniform          20                10          10
 
-Reserving inventory does not generate a negative inventory movement.
+A later receipt can record the remaining delivery. Do not replace the
+original ordered quantities with received quantities.
 
-Reservation only changes the `reserved_quantity` field. Physical inventory remains unchanged.
+## 2.16 `inventory_movements`
 
-A negative `sale` movement is generated only when the complete student order is actually released.
+**Purpose:** Provides an audit trail of physical inventory changes.
 
-Inventory movements should be treated as an append-only transaction history. Ordinary application operations should not modify or delete existing movement records.
+The `inventory` table answers:
 
-For adjustments, the system should require an explanation in `notes`.
+> How much stock do we currently have?
 
----
+The `inventory_movements` table answers:
 
-# 7. Core Business Workflows
+> Why did the stock quantity change?
 
-## 7.1 Creating a Uniform Order
+Suggested conceptual fields:
 
-1. Personnel searches for the student.
-2. Personnel selects the required uniform products.
-3. The system validates that the products are active.
-4. The system validates the requested quantities.
-5. The system calculates each item's amount.
-6. The system calculates the order total.
-7. The system creates the order and its associated order items.
-8. The system generates a unique order reference.
-9. The order is initially marked as `unpaid` and `pending`.
+  Field                     Purpose
+  ------------------------- -------------------------------------
+  `id`                      Movement primary key
+  `product_variant_id`      Variant whose stock changed
+  `movement_type`           `stock_in`, `sale`, or `adjustment`
+  `quantity`                Signed quantity change
+  `stock_receipt_item_id`   Optional source receipt item
+  `sales_release_item_id`   Optional source release item
+  `notes`                   Optional explanation
+  `created_by`              User responsible, if applicable
+  `created_at`              Movement timestamp
 
-Creating an unpaid order does not automatically reserve inventory.
+Examples:
 
-The order's creation and its associated items must be committed within one database transaction.
+  Event                     Movement type     Quantity
+  ------------------------- --------------- ----------
+  Receive 20 uniforms       `stock_in`             +20
+  Release 6 uniforms        `sale`                  -6
+  Record 2 missing units    `adjustment`            -2
+  Find 3 additional units   `adjustment`            +3
 
-## 7.2 Processing Payment
+A movement should reference the event that caused the physical change.
+For sales, that is the release item---not merely the original sales
+order item---because one order item can be released in multiple batches.
 
-1. Personnel opens the order.
-2. The system verifies that the order is eligible for payment.
-3. Personnel records the payment.
-4. The system locks the relevant product inventory records.
-5. The system calculates available quantities for every order item.
-6. The system determines whether the complete order can be fulfilled.
+Do not create inventory movements for reservations. Reservations change
+the reserved balance, not the physical on-hand quantity.
 
-**If all items are available:**
+------------------------------------------------------------------------
 
-1. The system reserves the complete order quantities.
-2. The system increases the corresponding `reserved_quantity` values.
-3. The system updates `payment_status` to `paid`.
-4. The system updates `fulfillment_status` to `ready_for_pickup`.
-5. The system records `paid_at`.
-6. The transaction commits.
+## 3. Main business workflows
 
-**If one or more items are unavailable:**
+## 3.1 Product setup
 
-1. No inventory is reserved.
-2. The system updates `payment_status` to `paid`.
-3. The system updates `fulfillment_status` to `awaiting_stock`.
-4. The system records `paid_at`.
-5. The transaction commits.
+1.  Staff creates or selects a category.
+2.  Staff creates a product, such as `BMMA Polo`.
+3.  Staff creates the stockable variants, such as Male Small, Male
+    Medium, and Female Medium.
+4.  Each variant receives a unique SKU.
+5.  An inventory record is created for each tracked variant, initially
+    with zero stock or the appropriate opening balance.
 
-Payment must not be rejected merely because the complete stock is unavailable, assuming the business accepts payment before stock fulfillment.
+**Important:** Products and variants already referenced by historical
+transactions should generally be deactivated rather than deleted.
 
-**Important reservation rule:**
+## 3.2 Creating a student sales order
 
-The system must never reserve only part of a student order.
+1.  Staff searches for and selects a student.
+2.  Staff selects the products and variants.
+3.  Staff enters quantities.
+4.  Backend validates that the variants are active and quantities are
+    valid.
+5.  Backend reads the applicable current prices.
+6.  Backend creates the `sales_orders` header.
+7.  Backend creates the corresponding `sales_order_items`.
+8.  Backend stores price and other necessary snapshots.
+9.  Backend calculates the order total.
+10. Backend applies the agreed reservation policy.
 
-For example, if a student orders 10 uniforms but only 6 are available, all 6 remain unreserved for that order.
+The reservation policy is a business decision that must be confirmed.
+For example, the school may reserve stock when an order is created, or
+only after payment. Do not silently assume one policy.
 
-The order waits until all 10 can be reserved together.
+Creating an order is not the same as handing products over. It should
+not create a sale inventory movement.
 
-## 7.3 Processing Orders Awaiting Stock
+## 3.3 Recording payment
 
-When new supplier stock is received:
+1.  Staff opens the sales order.
+2.  Backend checks the order and applicable payment rules.
+3.  Staff records the amount and payment method.
+4.  Backend inserts a `sales_payments` record.
+5.  Backend updates or derives the order's payment status.
+6.  Backend commits the transaction.
 
-1. The system updates physical inventory.
-2. The system retrieves eligible paid orders with `awaiting_stock`.
-3. The system checks whether the complete quantities of an order are available.
-4. If all items are available, the system reserves all required quantities.
-5. The system changes the order's fulfillment status to `ready_for_pickup`.
-6. If stock remains insufficient, the order stays `awaiting_stock`.
+Payment and fulfillment remain separate. A paid order may still be
+waiting for stock or awaiting pickup.
 
-The reservation operation must be transactional.
+## 3.4 Checking fulfillment availability
 
-The system must also use a consistent allocation policy when multiple waiting orders compete for limited stock.
+For each sales order item:
 
-The allocation priority, such as first-paid-first-served, must be confirmed with the client.
+``` text
+remaining_to_release =
+    ordered_quantity - total_quantity_already_released
+```
 
-## 7.4 Releasing Uniforms to Students
+The backend compares the remaining quantity with the available or
+reserved inventory, according to the school's reservation policy.
 
-The system supports complete order collection only.
+Possible outcomes:
 
-Students cannot collect individual items from an order.
+-   No required quantity is available: the order remains awaiting stock.
+-   Some quantities have already been handed over: the order is
+    partially released.
+-   All remaining quantities are available and ready for handover: the
+    order is ready for pickup.
+-   All ordered quantities have been handed over: the order is released.
 
-Workflow:
+The exact state-transition rules should be implemented consistently in
+one service/domain workflow rather than duplicated across API endpoints.
 
-1. Personnel searches for the order using its reference number.
-2. The system verifies that payment has been completed.
-3. The system verifies that the fulfillment status is `ready_for_pickup`.
-4. The system retrieves all associated order items.
-5. The system locks the relevant inventory records.
-6. The system verifies that the complete order remains reserved.
-7. The system deducts the complete order quantities from physical inventory.
-8. The system reduces the corresponding reserved quantities.
-9. The system creates negative `sale` inventory movements for every released order item.
-10. The system marks the order as `released`.
-11. The system records `released_at`.
-12. The transaction commits.
+## 3.5 Releasing products to a student
 
-The release operation must be atomic.
+A release is a physical handover event.
 
-If any item cannot be released, no item should be deducted, and the order must remain available for collection.
+Example:
 
-## 7.5 Receiving Supplier Stock
+-   Student ordered 10 uniforms.
+-   Six are available and reserved.
+-   Staff hands over six uniforms.
 
-1. Personnel opens an existing procurement order.
-2. The system verifies that the procurement order is eligible for receiving.
-3. Personnel records the actual quantities delivered.
-4. The system validates each quantity against the remaining outstanding quantity.
-5. The system creates a stock receipt.
-6. The system creates the associated stock receipt items.
-7. The system increases physical inventory for each received product.
-8. The system creates positive `stock_in` inventory movements.
-9. The system recalculates the procurement order status.
-10. The system commits the transaction.
+The backend should perform the following as one database transaction:
 
-The system must prevent cumulative receipts from exceeding the original ordered quantities.
+1.  Lock or safely update the relevant order and inventory records.
+2.  Calculate the remaining quantity for each order item.
+3.  Validate that the requested release quantities are positive.
+4.  Validate that the cumulative released quantity will not exceed the
+    ordered quantity.
+5.  Validate that sufficient stock is available/reserved under the
+    chosen policy.
+6.  Create a `sales_releases` record.
+7.  Create one or more `sales_release_items`.
+8.  Decrease `on_hand_quantity` by the physically released quantity.
+9.  Decrease `reserved_quantity` by the quantity released, if that
+    quantity had been reserved.
+10. Insert corresponding `inventory_movements` rows with negative
+    quantities.
+11. Recalculate/update the order fulfillment status.
+12. Commit.
 
-Each receipt must update inventory exactly once.
+If a critical step fails, roll back the whole transaction. Do not leave
+a release record without the corresponding inventory changes, or
+inventory changes without the release history.
 
-## 7.6 Cancelling a Procurement Order
+### Partial release example
 
-1. Personnel selects an existing procurement order.
-2. The system verifies that it is not already fully received or cancelled.
-3. The system changes its status to `cancelled`.
-4. Previously received quantities remain in physical inventory.
-5. Outstanding quantities are no longer expected from the supplier.
-6. No additional inventory movement is generated by cancellation.
+A student orders 10 uniforms.
 
-A cancelled procurement order must not accept additional supplier receipts.
+  Event                Quantity
+  ------------------ ----------
+  Original order             10
+  First release               6
+  Second release              2
+  Still to release            2
 
----
+The sales order remains partially released until the final two uniforms
+are handed over. Only then does the order become fully released.
 
-# 8. Important Database Relationships
+## 3.6 Creating a stock order for the main branch
 
-| Parent Table | Child Table | Relationship |
-|---|---|---|
-| sizes | uniform_products | One-to-many |
-| students | uniform_orders | One-to-many |
-| users | uniform_orders | One-to-many |
-| uniform_orders | uniform_order_items | One-to-many |
-| uniform_products | uniform_order_items | One-to-many |
-| users | stock_orders | One-to-many |
-| stock_orders | stock_order_items | One-to-many |
-| uniform_products | stock_order_items | One-to-many |
-| stock_orders | stock_receipts | One-to-many |
-| users | stock_receipts | One-to-many |
-| stock_receipts | stock_receipt_items | One-to-many |
-| stock_order_items | stock_receipt_items | One-to-many |
-| uniform_products | inventory_movements | One-to-many |
-| users | inventory_movements | One-to-many |
-| uniform_order_items | inventory_movements | One-to-many |
-| stock_receipt_items | inventory_movements | One-to-many |
+1.  Staff identifies the variants that need replenishment.
+2.  Staff creates a `stock_orders` header.
+3.  Staff adds `stock_order_items` with the requested quantities.
+4.  The system stores the original requested quantities.
+5.  The stock order begins in the ordered state.
 
----
+A stock order does not increase inventory. It represents a request, not
+a delivery.
 
-# 9. Data Integrity and Transaction Requirements
+## 3.7 Receiving stock from the main branch
 
-## 9.1 Quantity Validation
+Example:
 
-- Product inventory quantities must never be negative.
-- Order item quantities must be greater than zero.
-- Procurement item quantities must be greater than zero.
-- Received quantities must be greater than zero.
-- Reserved inventory must never exceed physical inventory.
-- Cumulative received quantities must never exceed ordered quantities.
-- Student orders must be reserved completely or not at all.
-- Student orders must be released completely or not at all.
+A stock order requests 20 BMMA uniforms and 20 BSIT uniforms. The main
+branch sends 10 BSIT uniforms first.
 
-## 9.2 Financial Validation
+The backend should:
 
-- Product prices must not be negative.
-- Order item amounts must use the historical unit price.
-- The order total must match the sum of its order item amounts.
-- Payment timestamps should be set when payment is successfully recorded.
-- Refunded orders must not remain eligible for collection.
+1.  Lock or safely validate the stock order and relevant stock order
+    items.
+2.  Calculate the remaining receivable quantity for each item.
+3.  Validate that the receipt quantities are positive.
+4.  Validate that the cumulative received quantity will not exceed the
+    ordered quantity.
+5.  Create a `stock_receipts` record.
+6.  Create `stock_receipt_items` for the actual quantities received.
+7.  Increase the corresponding inventory `on_hand_quantity`.
+8.  Insert positive `stock_in` inventory movements linked to the receipt
+    items.
+9.  Recalculate the stock order status.
+10. Commit.
 
-Refund handling and reservation release must be implemented as a dedicated transactional workflow before refunds are enabled.
+The first delivery increases only the BSIT inventory by 10. It does not
+change the original requested quantities.
 
-## 9.3 Transaction Safety
+A later receipt records the next delivery and increases inventory again.
 
-The following operations must use database transactions:
+### Stock order status calculation
 
-- Creating an order and its items.
-- Recording payment.
-- Reserving complete student orders.
-- Releasing complete student orders.
-- Creating supplier receipts.
-- Updating physical inventory.
-- Updating procurement statuses.
-- Applying inventory adjustments.
+For each stock order item:
 
-For operations involving multiple products, inventory records should be locked in a consistent order to reduce deadlock risks.
+``` text
+remaining_to_receive =
+    ordered_quantity - total_received_quantity
+```
 
-The application must prevent duplicate payment processing, duplicate stock receipts, and duplicate order releases.
+At the stock order level:
 
-## 9.4 Historical Data Preservation
+-   `ordered`: nothing has been received yet.
+-   `partially_received`: some quantity has been received, but at least
+    one quantity remains outstanding.
+-   `received`: all non-cancelled requested quantities have been
+    received.
 
-- Do not physically delete products referenced by historical orders.
-- Deactivate products using `is_active`.
-- Preserve product snapshots in order items.
-- Preserve supplier receiving records.
-- Preserve inventory movement history.
-- Avoid cascading deletes that remove historical sales or inventory records.
+Cancellation behavior---especially cancellation after partial
+receipt---must be defined as a business rule before implementation.
 
-## 9.5 Inventory Consistency
+## 3.8 Inventory adjustment
 
-The product inventory columns represent the current inventory state, while `inventory_movements` provides the transaction history.
+An adjustment is used when a physical count does not match the recorded
+inventory.
 
-These representations must remain consistent.
+Example:
 
-The application should provide an inventory reconciliation process to compare physical inventory against recorded inventory movements.
+-   System on-hand quantity: 20
+-   Physical count: 18
+-   Difference: -2
 
----
+The adjustment should:
 
-# 10. Assumptions Requiring Client Confirmation
+1.  Validate the variant and adjustment reason.
+2.  Safely update the inventory balance.
+3.  Insert an adjustment movement of -2.
+4.  Preserve the reason and responsible user.
+5.  Commit both changes together.
 
-The revised database design relies on the following business assumptions:
+For a simple first version, an adjustment movement with a required
+reason may be sufficient. If the business needs approval, review, or
+multi-item stock counts, introduce dedicated inventory adjustment header
+and item tables.
 
-1. **Payment timing:** Students may pay even when complete stock is unavailable.
-2. **Complete reservation:** Student orders reserve inventory only when every item can be fulfilled.
-3. **Complete collection:** Students must collect every item in an order together.
-4. **Partial procurement:** Suppliers may deliver procurement orders across multiple deliveries.
-5. **Stock allocation:** Paid orders awaiting stock will be prioritized according to an agreed allocation policy.
-6. **No physical returns:** Uniform returns are not currently included in the initial design.
-7. **Payment lifecycle:** An order has one overall payment state; partial payments and multiple payment attempts are not modeled.
-8. **Procurement cancellation:** Previously received quantities remain in inventory when outstanding procurement quantities are cancelled.
+Do not allow staff to edit the on-hand balance directly without an
+auditable adjustment.
 
-These assumptions must be verified with the client before finalizing the database and implementing the corresponding workflows.
+------------------------------------------------------------------------
 
----
+## 4. Important calculations
 
-# 11. Future Considerations
+### Available inventory
 
-The following are not included in the initial schema but may become necessary depending on operational requirements:
+``` text
+available_quantity = on_hand_quantity - reserved_quantity
+```
 
-- Payment transaction history and payment methods.
-- Order cancellation workflow.
-- Refund auditing and inventory reservation release.
-- Separate personnel records for payment and release processing.
-- Inventory transfers between school buildings.
-- Supplier information and supplier management.
-- Inventory reconciliation reports.
-- Audit logs for sensitive administrative operations.
-- Reservation expiration policies.
-- Automated order allocation and prioritization.
+### Remaining sales quantity
 
-These should only be introduced when supported by actual business requirements.
+For each sales order item:
 
----
+``` text
+remaining_to_release =
+    ordered_quantity - SUM(sales_release_items.quantity_released)
+```
 
-# 12. Design Summary
+### Remaining stock-order quantity
 
-The database separates the system into four major operational areas.
+For each stock order item:
 
-**Student and Sales Management**
-- `students`
-- `uniform_orders`
-- `uniform_order_items`
+``` text
+remaining_to_receive =
+    ordered_quantity - SUM(stock_receipt_items.received_quantity)
+```
 
-**Product and Inventory Management**
-- `sizes`
-- `uniform_products`
-- `inventory_movements`
+### Sales order total
 
-**Supplier Procurement and Receiving**
-- `stock_orders`
-- `stock_order_items`
-- `stock_receipts`
-- `stock_receipt_items`
+``` text
+line_amount = unit_price * quantity
+order_total = SUM(line_amount)
+```
 
-**System Users**
-- `users`
+Use decimal/numeric types for money. Avoid floating-point arithmetic for
+currency.
 
-The central design principles are:
+These totals can be stored as snapshots for reporting and historical
+consistency, but the backend should validate that they agree with the
+line items when creating or changing an order.
 
-1. Procurement and supplier receiving are separate operations.
-2. Supplier deliveries can be partial.
-3. Student orders must be fulfilled completely.
-4. Inventory reservations only occur when the complete student order is available.
-5. Physical inventory changes only when stock is received, sold, or adjusted.
-6. Inventory movements preserve an auditable history of stock changes.
-7. Payment, fulfillment, procurement, and receiving maintain separate operational states.
+------------------------------------------------------------------------
 
-The database serves as the source of truth for order records and inventory state. Business rules must be enforced through transactional application logic and reinforced through database constraints wherever possible.
+## 5. Data integrity and transaction requirements
 
-**Design status:** Revised to support partial supplier deliveries and complete student order fulfillment. Finalization remains subject to client validation of payment timing, order prioritization, and refund policies.
+These are core correctness requirements, not optional polish.
+
+### Quantity constraints
+
+-   Ordered quantities must be positive.
+-   Received quantities must be positive.
+-   Released quantities must be positive.
+-   On-hand inventory cannot become negative.
+-   Reserved inventory cannot become negative.
+-   Reserved inventory cannot exceed on-hand inventory.
+-   Total received quantity cannot exceed the stock order quantity.
+-   Total released quantity cannot exceed the sales order quantity.
+
+### Concurrency
+
+Two staff members may attempt to receive or release stock at the same
+time.
+
+Use PostgreSQL transactions with row-level locks
+(`SELECT ... FOR UPDATE`) or carefully designed atomic conditional
+updates. A read-then-write sequence without concurrency protection can
+allow both requests to pass validation using the same old balance.
+
+For receiving, protect the relevant stock order item totals and
+inventory rows.
+
+For releasing, protect the relevant sales order item totals and
+inventory rows.
+
+Redis should not be the source of truth for inventory correctness.
+PostgreSQL must enforce the critical state changes.
+
+### Atomic operations
+
+The following operations should be atomic:
+
+**Stock receiving** - Create receipt - Create receipt items - Increase
+inventory - Create inventory movements - Update stock order status
+
+**Sales release** - Create release - Create release items - Decrease
+inventory - Decrease reserved quantities when applicable - Create
+inventory movements - Update fulfillment status
+
+If any critical operation fails, the transaction should roll back.
+
+### Duplicate requests
+
+Consider what happens if a client retries a request because of a timeout
+after the server has already committed it. For important write
+operations, consider an idempotency key or another duplicate-submission
+protection strategy.
+
+### Historical records
+
+Do not casually delete transaction history.
+
+-   Deactivate products and variants that should no longer be sold.
+-   Preserve sales orders, payments, releases, stock orders, receipts,
+    and movements.
+-   Correct mistakes through explicit correction, void, reversal, or
+    adjustment workflows.
+-   Do not silently rewrite historical quantities or prices.
+
+Retention, privacy, and legal requirements may require specific records
+to be anonymized or deleted in some situations. The system's retention
+policy should be confirmed with the business.
+
+------------------------------------------------------------------------
+
+## 6. Suggested implementation order
+
+Implement and test one workflow at a time. A practical sequence is:
+
+1.  **Catalog:** categories, products, variants, inventory
+    initialization.
+2.  **Sales order creation:** student selection, order header, order
+    items, price snapshots.
+3.  **Payment recording:** payment records and payment-state rules.
+4.  **Stock procurement:** stock order header and items.
+5.  **Stock receiving:** partial receipts, inventory increase, movement
+    history.
+6.  **Fulfillment calculation:** remaining quantities and availability.
+7.  **Sales release:** partial releases, inventory decrease, movement
+    history.
+8.  **Adjustments:** auditable inventory corrections.
+9.  **Reporting:** sales, payments, outstanding student orders, stock
+    order progress, inventory balances, and movement history.
+
+For each function, document:
+
+-   Business rule
+-   Flowchart and decision points
+-   Records read
+-   Records inserted
+-   Records updated
+-   Invariants that must remain true
+-   Transaction boundary
+-   Failure and concurrency cases
+-   Tests for normal and edge cases
+
+Do not diagram every line of code. Diagram the business workflow, state
+transitions, database effects, and failure paths.
+
+------------------------------------------------------------------------
+
+## 7. Business decisions to confirm before finalizing implementation
+
+The database can support many workflows, but the application must follow
+the actual accounting office's policies. Confirm these points with the
+client/staff:
+
+1.  **Reservation timing:** Is stock reserved when an order is created,
+    when it is paid, or at another point?
+2.  **Payment rules:** Must an order be fully paid before release? Are
+    partial payments allowed?
+3.  **Refunds and cancellations:** How are payments refunded and orders
+    cancelled? What happens if some items were already released?
+4.  **Partial releases:** Can students collect available products in
+    multiple visits? The current design supports this.
+5.  **Stock order cancellation:** Can a stock order be cancelled after
+    partial receipt? How is the outstanding quantity handled?
+6.  **Receipt corrections:** What is the approved process when staff
+    records an incorrect received quantity?
+7.  **Price changes:** Can product prices change while an order is being
+    created or after it has been saved?
+8.  **Inventory opening balance:** How will existing physical stock be
+    entered into the system at launch?
+9.  **Authorization:** Which staff roles can create orders, accept
+    payments, receive stock, release products, adjust inventory, or void
+    transactions?
+10. **Accounting documents:** What official receipts, invoices, or other
+    documents must the system produce? Confirm requirements with the
+    accounting office and qualified local advisers.
+
+These are business rules, not details to guess during implementation.
+
+------------------------------------------------------------------------
+
+## 8. Final design principles
+
+Keep these distinctions clear:
+
+  Concept              What it represents
+  -------------------- ------------------------------------------------
+  Product              What the school sells
+  Product variant      The separately identifiable stockable version
+  Inventory            Current physical and reserved quantities
+  Sales order          What a student purchased
+  Sales order item     The specific product and quantity purchased
+  Sales release        An actual handover event
+  Sales release item   The exact quantity handed over
+  Stock order          What the school requested from the main branch
+  Stock order item     The specific variant and quantity requested
+  Stock receipt        An actual delivery event
+  Stock receipt item   The exact quantity physically received
+  Inventory movement   An auditable physical stock change
+  Payment              Money actually collected
+
+**The most important rule:** preserve the original business event and
+record what happened afterward as separate transaction records. Do not
+overwrite the original order/request just to make the current remaining
+quantity easier to display.
+
+The current balance is useful, but the transaction history is what
+explains how the system arrived at that balance.
