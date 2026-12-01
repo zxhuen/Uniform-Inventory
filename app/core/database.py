@@ -1,21 +1,32 @@
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
 from app.core.config import settings
 
-engine = create_engine(settings.DATABASE_URL, echo=True)
+database_url = make_url(settings.DATABASE_URL)
+if database_url.get_backend_name() == "postgresql":
+    database_url = database_url.set(drivername="postgresql+asyncpg")
 
-SessionLocal = sessionmaker(
-    autocommit=False,
+ASYNC_DATABASE_URL = database_url.render_as_string(hide_password=False)
+
+engine = create_async_engine(ASYNC_DATABASE_URL, echo=True, pool_pre_ping=True)
+
+SessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
     autoflush=False,
-    bind=engine
+    expire_on_commit=False,
 )
+
 
 class Base(DeclarativeBase):
     pass
 
-def get_db():
-    db = SessionLocal()
-    try:
+
+async def get_db():
+    async with SessionLocal() as db:
         yield db
-    finally:
-        db.close()

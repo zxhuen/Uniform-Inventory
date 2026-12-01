@@ -1,8 +1,9 @@
 fastapi
 uvicorn[standard]
 
-sqlalchemy
-psycopg2-binary
+sqlalchemy[asyncio]
+asyncpg
+aiosqlite
 
 python-dotenv
 

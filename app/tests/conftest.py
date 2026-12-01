@@ -1,53 +1,62 @@
+import asyncio
+
 import pytest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.main import app
 from app.core.database import Base, get_db
 
 from app.models import User
 
-SQLALCHEMY_DATABASE_URL = ""
-
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL
-)
-
-TestingSessionLocal = sessionmaker(
-    autocommit=False,
-    autoflush=False,
-    bind=engine
-)
-
 @pytest.fixture(scope="session", autouse=True)
-def create_test_database():
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
+def create_test_database(tmp_path_factory):
+    database_path = tmp_path_factory.mktemp("database") / "test.sqlite"
+    test_engine = create_async_engine(
+        f"sqlite+aiosqlite:///{database_path}",
+        poolclass=NullPool,
+    )
+    testing_session_local = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    async def create_tables():
+        async with test_engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+    asyncio.run(create_tables())
+    yield testing_session_local
+
+    async def drop_tables():
+        async with test_engine.begin() as connection:
+            await connection.run_sync(Base.metadata.drop_all)
+        await test_engine.dispose()
+
+    asyncio.run(drop_tables())
+
 
 @pytest.fixture(autouse=True)
-def cleanup(db):
+def cleanup(create_test_database):
     yield
 
-    db.query(User).delete()
-    
-    db.commit()
+    async def clear_users():
+        async with create_test_database() as db:
+            await db.execute(delete(User))
+            await db.commit()
 
-@pytest.fixture
-def db():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    asyncio.run(clear_users())
 
 
 @pytest.fixture
-def client(db):
-    def override_get_db():
-        yield db
+def client(create_test_database):
+    async def override_get_db():
+        async with create_test_database() as db:
+            yield db
 
 
     app.dependency_overrides[get_db] = override_get_db
