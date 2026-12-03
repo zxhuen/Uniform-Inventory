@@ -7,6 +7,9 @@ from app.core.limiter import limiter
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from fastapi.middleware.cors import CORSMiddleware
+from app.modules.login.login_api import router as login_router
+from app.modules.dashboard.dashboard_api import router as dashboard_router
 
 
 @asynccontextmanager
@@ -26,4 +29,20 @@ app.add_exception_handler(
 
 app.add_middleware(SlowAPIMiddleware)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://localhost:3000",
 
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],  # Allows GET, POST, OPTIONS, etc.
+    allow_headers=["*"],  # Allows all headers
+)
+
+app.include_router(login_router)
+app.include_router(dashboard_router)
