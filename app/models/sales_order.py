@@ -55,7 +55,7 @@ class SalesOrder(Base):
             name="fulfillment_status",
             values_callable=lambda enum_type: [member.value for member in enum_type],
         ),
-        server_default=text("'awaiting_stock'"),
+        server_default=text("'pending'"),
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(

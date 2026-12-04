@@ -67,6 +67,9 @@ async def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args={
+            "statement_cache_size": 0,
+        },
     )
 
     try:
@@ -74,9 +77,3 @@ async def run_migrations_online() -> None:
             await connection.run_sync(do_run_migrations)
     finally:
         await connectable.dispose()
-
-
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    asyncio.run(run_migrations_online())

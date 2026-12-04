@@ -7,6 +7,7 @@ class PaymentStatus(str, Enum):
 
 
 class FulfillmentStatus(str, Enum):
+    pending = "pending"
     awaiting_stock = "awaiting_stock"
     partially_released = "partially_released"
     ready_for_pickup = "ready_for_pickup"

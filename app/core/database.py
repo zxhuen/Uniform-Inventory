@@ -21,7 +21,9 @@ engine = create_async_engine(
     ASYNC_DATABASE_URL,
     echo=True,
     pool_pre_ping=True,
-    connect_args=connect_args,
+    connect_args={
+        "statement_cache_size": 0,
+    },
 )
 
 SessionLocal = async_sessionmaker(
