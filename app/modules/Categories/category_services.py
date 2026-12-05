@@ -3,10 +3,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Category
 from app.modules.Categories.category_schema import CategorySchema
+from app.modules.Categories.category_respository import (
+    get_categories_from_repository
+)
 
 
 class CategoryAlreadyExists(Exception):
     pass
+
+
+async def get_categories(db: AsyncSession) -> list[Category]:
+    return await get_categories_from_repository(db)
 
 
 async def add_category(

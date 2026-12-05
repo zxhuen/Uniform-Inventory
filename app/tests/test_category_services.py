@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from app.modules.Categories.category_services import (
     CategoryAlreadyExists,
     add_category,
+    get_categories,
 )
 
 
@@ -36,6 +37,22 @@ def test_add_category_rejects_duplicate_name(create_test_database):
                 )
 
     asyncio.run(create_duplicate())
+
+
+def test_get_categories_returns_persisted_categories(create_test_database):
+    async def retrieve_categories():
+        async with create_test_database() as db:
+            expected = await add_category(
+                db,
+                name="Listed repository category",
+                description="A category retrieved by the repository test.",
+            )
+
+            categories = await get_categories(db)
+
+            assert any(category.id == expected.id for category in categories)
+
+    asyncio.run(retrieve_categories())
 
 
 def test_add_category_validates_description_before_database_write(
