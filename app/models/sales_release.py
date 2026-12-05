@@ -31,7 +31,7 @@ class SalesRelease(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    sales_order: Mapped[SalesOrder] = relationship(back_populates="release")
+    sales_order: Mapped[SalesOrder] = relationship(back_populates="releases")
     released_by_user: Mapped[User] = relationship(
         back_populates="sales_releases_performed", foreign_keys=[released_by]
     )

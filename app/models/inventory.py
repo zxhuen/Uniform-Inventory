@@ -9,15 +9,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
-    from app.models.product_variant import ProductVariant
+    from app.models.product import Product
 
 
 class Inventory(Base):
     __tablename__ = "inventory"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    product_variant_id: Mapped[int] = mapped_column(
-        ForeignKey("product_variants.id"), unique=True, nullable=False
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id"), unique=True, nullable=False
     )
     on_hand_quantity: Mapped[int] = mapped_column(
         Integer, server_default=text("0"), nullable=False
@@ -38,6 +38,4 @@ class Inventory(Base):
         nullable=False,
     )
 
-    product_variant: Mapped[ProductVariant] = relationship(
-        back_populates="inventory"
-    )
+    product: Mapped[Product] = relationship(back_populates="inventory")

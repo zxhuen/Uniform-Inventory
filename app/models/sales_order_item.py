@@ -20,7 +20,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.inventory_movement import InventoryMovement
-    from app.models.product_variant import ProductVariant
+    from app.models.product import Product
     from app.models.sales_order import SalesOrder
     from app.models.sales_release_item import SalesReleaseItem
 
@@ -29,9 +29,9 @@ class SalesOrderItem(Base):
     __tablename__ = "sales_order_items"
     __table_args__ = (
         Index(
-            "ix_sales_order_items_order_variant",
+            "ix_sales_order_items_order_product",
             "sales_order_id",
-            "product_variant_id",
+            "product_id",
             unique=True,
         ),
     )
@@ -40,14 +40,13 @@ class SalesOrderItem(Base):
     sales_order_id: Mapped[UUID] = mapped_column(
         ForeignKey("sales_orders.id"), nullable=False
     )
-    product_variant_id: Mapped[int] = mapped_column(
-        ForeignKey("product_variants.id"), nullable=False
-    )
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
     product_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
     sku_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
-    strand_snapshot: Mapped[str | None] = mapped_column(String(50))
+    course_snapshot: Mapped[str | None] = mapped_column(String(150))
     gender_snapshot: Mapped[str | None] = mapped_column(String(20))
     size_snapshot: Mapped[str | None] = mapped_column(String(10))
+    color_snapshot: Mapped[str | None] = mapped_column(String(50))
     unit_price_snapshot: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), nullable=False
     )
@@ -58,9 +57,7 @@ class SalesOrderItem(Base):
     )
 
     sales_order: Mapped[SalesOrder] = relationship(back_populates="items")
-    product_variant: Mapped[ProductVariant] = relationship(
-        back_populates="sales_order_items"
-    )
+    product: Mapped[Product] = relationship(back_populates="sales_order_items")
     release_items: Mapped[list[SalesReleaseItem]] = relationship(
         back_populates="sales_order_item"
     )

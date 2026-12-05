@@ -19,7 +19,7 @@ from app.core.database import Base
 from app.models.enums import InventoryMovementType
 
 if TYPE_CHECKING:
-    from app.models.product_variant import ProductVariant
+    from app.models.product import Product
     from app.models.sales_order_item import SalesOrderItem
     from app.models.stock_receipt_item import StockReceiptItem
     from app.models.user import User
@@ -29,9 +29,7 @@ class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    product_variant_id: Mapped[int] = mapped_column(
-        ForeignKey("product_variants.id"), nullable=False
-    )
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
     movement_type: Mapped[InventoryMovementType] = mapped_column(
         SqlEnum(
             InventoryMovementType,
@@ -53,9 +51,7 @@ class InventoryMovement(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    product_variant: Mapped[ProductVariant] = relationship(
-        back_populates="inventory_movements"
-    )
+    product: Mapped[Product] = relationship(back_populates="inventory_movements")
     stock_receipt_item: Mapped[StockReceiptItem | None] = relationship(
         back_populates="inventory_movements"
     )

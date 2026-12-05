@@ -1,4 +1,5 @@
 from app.models.category import Category
+from app.models.course import Course
 from app.models.enums import (
     FulfillmentStatus,
     InventoryMovementType,
@@ -9,7 +10,6 @@ from app.models.inventory import Inventory
 from app.models.inventory_movement import InventoryMovement
 from app.models.product import Product
 from app.models.product_price_history import ProductPriceHistory
-from app.models.product_variant import ProductVariant
 from app.models.sales_order import SalesOrder
 from app.models.sales_order_item import SalesOrderItem
 from app.models.sales_payment import SalesPayment
@@ -25,6 +25,7 @@ from app.models.user import User
 
 __all__ = [
     "Category",
+    "Course",
     "FulfillmentStatus",
     "Inventory",
     "InventoryMovement",
@@ -32,7 +33,6 @@ __all__ = [
     "PaymentStatus",
     "Product",
     "ProductPriceHistory",
-    "ProductVariant",
     "SalesOrder",
     "SalesOrderItem",
     "SalesPayment",
