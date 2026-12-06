@@ -8,10 +8,16 @@ from app.core.database import get_db
 from app.models import Category, user
 from app.modules.Categories.category_services import (
     CategoryAlreadyExists,
+    CategoryNotFound,
     add_category,
     get_categories,
+    update_category,
 )
-from app.modules.Categories.category_schema import CategoryResponse, CategorySchema
+from app.modules.Categories.category_schema import (
+    CategoryResponse,
+    CategorySchema,
+    CategoryUpdateSchema,
+)
 from app.modules.auth.auth_services import get_current_user
 
 
@@ -61,4 +67,34 @@ async def create_category(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to create category.",
+        ) from exc
+
+
+@router.put(
+    "/edit-category/{id}",
+    response_model=CategoryResponse,
+)
+async def edit_category(
+    id: int,
+    category_data: CategoryUpdateSchema,
+    db: AsyncSession = Depends(get_db),
+    user_validation: user = Depends(get_current_user),
+) -> Category:
+    try:
+        return await update_category(db, id, category_data)
+    except CategoryNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except CategoryAlreadyExists as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to update category")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to update category.",
         ) from exc

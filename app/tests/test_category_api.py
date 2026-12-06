@@ -77,3 +77,114 @@ def test_list_categories_returns_category_responses(client):
         "name": "Listed API test category",
         "description": "A category retrieved by the API test.",
     }
+
+
+def test_edit_category_updates_only_provided_fields(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category before API edit",
+            "description": "Original description.",
+        },
+    )
+    category_id = create_response.json()["id"]
+
+    response = client.put(
+        f"/categories/edit-category/{category_id}",
+        json={"name": "Category after API edit"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": category_id,
+        "name": "Category after API edit",
+        "description": "Original description.",
+    }
+
+
+def test_edit_category_can_clear_description(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category with API description",
+            "description": "Description to clear.",
+        },
+    )
+    category_id = create_response.json()["id"]
+
+    response = client.put(
+        f"/categories/edit-category/{category_id}",
+        json={"description": None},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["description"] is None
+
+
+def test_edit_category_returns_not_found_for_unknown_id(client):
+    response = client.put(
+        "/categories/edit-category/999999",
+        json={"name": "Missing category update"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_edit_category_rejects_empty_update(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category for empty update",
+            "description": "This update should be rejected.",
+        },
+    )
+
+    response = client.put(
+        f"/categories/edit-category/{create_response.json()['id']}",
+        json={},
+    )
+
+    assert response.status_code == 422
+
+
+def test_edit_category_rejects_whitespace_only_values(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category for whitespace validation",
+            "description": "Original description.",
+        },
+    )
+    category_id = create_response.json()["id"]
+
+    for update in ({"name": "   "}, {"description": "\t \n"}):
+        response = client.put(
+            f"/categories/edit-category/{category_id}",
+            json=update,
+        )
+        assert response.status_code == 422
+
+
+def test_edit_category_returns_conflict_for_duplicate_name(client):
+    source_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category to rename",
+            "description": "Original description.",
+        },
+    )
+    existing_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Existing category name",
+            "description": "Existing description.",
+        },
+    )
+
+    response = client.put(
+        f"/categories/edit-category/{source_response.json()['id']}",
+        json={"name": "Existing category name"},
+    )
+
+    assert existing_response.status_code == 201
+    assert response.status_code == 409

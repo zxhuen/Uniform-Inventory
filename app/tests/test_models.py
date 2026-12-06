@@ -41,3 +41,13 @@ def test_sales_order_schema_uses_current_fulfillment_statuses_and_releases():
         "'awaiting_stock'"
     )
     assert SalesOrder.releases.property.uselist
+
+
+def test_category_is_active_defaults_to_true():
+    from app.models import Category
+
+    column = Category.__table__.c.is_active
+
+    assert column.nullable is False
+    assert column.default.arg is True
+    assert column.server_default.arg.text == "true"
