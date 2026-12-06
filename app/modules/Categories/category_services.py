@@ -97,3 +97,21 @@ async def update_category(
         raise
 
     return category
+
+
+async def deactivate_category(db: AsyncSession, category_id: int) -> None:
+    category = await db.get(
+        Category,
+        category_id,
+        with_for_update=True,
+    )
+    if category is None:
+        raise CategoryNotFound(
+            f"Category with id {category_id} was not found."
+        )
+
+    if not category.is_active:
+        return
+
+    category.is_active = False
+    await db.commit()

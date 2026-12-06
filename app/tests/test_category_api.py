@@ -188,3 +188,51 @@ def test_edit_category_returns_conflict_for_duplicate_name(client):
 
     assert existing_response.status_code == 201
     assert response.status_code == 409
+
+
+def test_delete_category_deactivates_and_hides_category(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Category to deactivate",
+            "description": "This category will be deactivated.",
+        },
+    )
+    category_id = create_response.json()["id"]
+
+    response = client.delete(f"/categories/delete-category/{category_id}")
+
+    assert response.status_code == 200
+    assert response.json() == {"detail": "Category deactivated successfully."}
+    assert all(
+        item["id"] != category_id
+        for item in client.get("/categories").json()
+    )
+
+
+def test_delete_inactive_category_succeeds_idempotently(client):
+    create_response = client.post(
+        "/categories/add-category",
+        json={
+            "name": "Already inactive category",
+            "description": "This category is deactivated twice.",
+        },
+    )
+    category_id = create_response.json()["id"]
+
+    first_response = client.delete(
+        f"/categories/delete-category/{category_id}"
+    )
+    second_response = client.delete(
+        f"/categories/delete-category/{category_id}"
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert second_response.json() == first_response.json()
+
+
+def test_delete_category_returns_not_found_for_unknown_id(client):
+    response = client.delete("/categories/delete-category/999999")
+
+    assert response.status_code == 404

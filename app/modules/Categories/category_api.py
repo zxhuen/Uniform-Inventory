@@ -10,6 +10,7 @@ from app.modules.Categories.category_services import (
     CategoryAlreadyExists,
     CategoryNotFound,
     add_category,
+    deactivate_category,
     get_categories,
     update_category,
 )
@@ -97,4 +98,26 @@ async def edit_category(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to update category.",
+        ) from exc
+
+
+@router.delete("/delete-category/{id}")
+async def delete_category(
+    id: int,
+    db: AsyncSession = Depends(get_db),
+    user_validation: user = Depends(get_current_user),
+) -> dict[str, str]:
+    try:
+        await deactivate_category(db, id)
+        return {"detail": "Category deactivated successfully."}
+    except CategoryNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to deactivate category")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to deactivate category.",
         ) from exc
