@@ -12,6 +12,7 @@ def test_catalog_and_student_models_match_course_schema():
         "id",
         "code",
         "name",
+        "is_active",
         "created_at",
         "updated_at",
     }
@@ -47,6 +48,14 @@ def test_category_is_active_defaults_to_true():
     from app.models import Category
 
     column = Category.__table__.c.is_active
+
+    assert column.nullable is False
+    assert column.default.arg is True
+    assert column.server_default.arg.text == "true"
+
+
+def test_course_is_active_defaults_to_true():
+    column = Course.__table__.c.is_active
 
     assert column.nullable is False
     assert column.default.arg is True

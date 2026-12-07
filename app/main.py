@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.modules.login.login_api import router as login_router
 from app.modules.dashboard.dashboard_api import router as dashboard_router
 from app.modules.Categories.category_api import router as category_router
+from app.modules.courses.courses_api import router as courses_router
 
 
 @asynccontextmanager
@@ -48,3 +49,4 @@ app.add_middleware(
 app.include_router(login_router)
 app.include_router(dashboard_router)
 app.include_router(category_router)
+app.include_router(courses_router)
