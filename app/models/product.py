@@ -38,13 +38,10 @@ class Product(Base):
         ForeignKey("categories.id"), nullable=False
     )
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"))
-    sku: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    image_url: Mapped[str | None] = mapped_column(Text)
     gender: Mapped[str | None] = mapped_column(String(20))
     size_id: Mapped[int | None] = mapped_column(ForeignKey("sizes.id"))
-    color: Mapped[str | None] = mapped_column(String(50))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     is_active: Mapped[bool] = mapped_column(
         Boolean, server_default=text("true"), nullable=False

@@ -12,6 +12,8 @@ from app.modules.login.login_api import router as login_router
 from app.modules.dashboard.dashboard_api import router as dashboard_router
 from app.modules.Categories.category_api import router as category_router
 from app.modules.courses.courses_api import router as courses_router
+from app.modules.products.products_api import router as products_router
+from app.modules.size.size_api import router as size_router
 
 
 @asynccontextmanager
@@ -50,3 +52,5 @@ app.include_router(login_router)
 app.include_router(dashboard_router)
 app.include_router(category_router)
 app.include_router(courses_router)
+app.include_router(products_router)
+app.include_router(size_router)

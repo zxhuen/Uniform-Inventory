@@ -3,6 +3,7 @@ from app.models import (
     FulfillmentStatus,
     Product,
     SalesOrder,
+    Size,
     Student,
 )
 
@@ -19,12 +20,12 @@ def test_catalog_and_student_models_match_course_schema():
     assert {
         "category_id",
         "course_id",
-        "sku",
         "name",
+        "description",
         "gender",
         "size_id",
-        "color",
         "unit_price",
+        "is_active",
     }.issubset(Product.__table__.columns.keys())
     assert "course_id" in Student.__table__.columns
     assert "strand" not in Student.__table__.columns
@@ -56,6 +57,14 @@ def test_category_is_active_defaults_to_true():
 
 def test_course_is_active_defaults_to_true():
     column = Course.__table__.c.is_active
+
+    assert column.nullable is False
+    assert column.default.arg is True
+    assert column.server_default.arg.text == "true"
+
+
+def test_size_is_active_defaults_to_true():
+    column = Size.__table__.c.is_active
 
     assert column.nullable is False
     assert column.default.arg is True
