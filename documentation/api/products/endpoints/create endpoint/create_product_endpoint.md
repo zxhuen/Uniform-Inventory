@@ -8,6 +8,7 @@ inventory-movement records. All four inserts are committed in one transaction.
 - **Method and path:** `POST /products/add-product`
 - **Authentication:** Required, consistent with the existing API endpoints.
 - **Success:** `201 Created` with the created product.
+- **Duplicate name within a course:** `409 Conflict`.
 - **Invalid payload or references:** `422 Unprocessable Entity`.
 - **Database failure:** `500 Internal Server Error`; all inserts are rolled back.
 
@@ -106,8 +107,8 @@ flowchart TD
 ## Tables involved
 
 - **`products` — required write:** stores the product fields. `category_id` is
-  required; `course_id` and `size_id` are optional foreign keys. The model
-  provides no unique product field after SKU was removed.
+  required; `course_id` and `size_id` are optional foreign keys. The
+  `(course_id, name)` pair must be unique.
 - **`categories` — read for validation:** confirm the category exists and is
   active before insert.
 - **`courses` — read for validation when `course_id` is supplied:** confirm
@@ -130,6 +131,5 @@ Insert the product, inventory row, initial price history, and initial inventory
 movement in one transaction. If any insert fails, roll back all four writes so
 the database cannot retain a partially initialized product.
 
-The current model does not define a product-specific `409 Conflict` condition.
-If one is added later (for example, a new uniqueness rule), document and handle
-that condition separately.
+The database enforces uniqueness for `(course_id, name)`. When `course_id` is
+`null`, database null semantics allow multiple products with the same name.

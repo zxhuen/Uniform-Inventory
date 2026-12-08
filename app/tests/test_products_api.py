@@ -135,6 +135,25 @@ def test_create_product_initializes_related_records(
     asyncio.run(verify_related_records())
 
 
+def test_create_product_rejects_duplicate_name_within_course(
+    client,
+    product_references,
+):
+    _, category, course, _ = product_references
+    product_data = {
+        "category_id": category.id,
+        "course_id": course.id,
+        "name": "Duplicate course product",
+        "unit_price": "25.00",
+    }
+
+    first_response = client.post("/products/add-product", json=product_data)
+    duplicate_response = client.post("/products/add-product", json=product_data)
+
+    assert first_response.status_code == 201
+    assert duplicate_response.status_code == 409
+
+
 def test_list_products_returns_active_products(
     client,
     create_test_database,
@@ -176,6 +195,164 @@ def test_list_products_returns_active_products(
     assert all(
         item["id"] != product_id for item in response_after_deactivation.json()
     )
+
+
+def test_product_form_options_returns_active_reference_records(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, course, size = product_references
+    response = client.get("/products/form-options")
+
+    assert response.status_code == 200
+    options = response.json()
+    category_ids = {item["id"] for item in options["categories"]}
+    course_ids = {item["id"] for item in options["courses"]}
+    size_ids = {item["id"] for item in options["sizes"]}
+    assert category.id in category_ids
+    assert course.id in course_ids
+    assert size.id in size_ids
+    assert all(item["is_active"] for item in options["courses"])
+    assert all(item["is_active"] for item in options["sizes"])
+
+    async def deactivate_references():
+        async with create_test_database() as db:
+            db_category = await db.get(Category, category.id)
+            db_course = await db.get(Course, course.id)
+            db_size = await db.get(Size, size.id)
+            assert db_category is not None
+            assert db_course is not None
+            assert db_size is not None
+            db_category.is_active = False
+            db_course.is_active = False
+            db_size.is_active = False
+            await db.commit()
+
+    asyncio.run(deactivate_references())
+
+    response_with_inactive_references = client.get("/products/form-options")
+
+    assert response_with_inactive_references.status_code == 200
+    inactive_options = response_with_inactive_references.json()
+    assert category.id not in {item["id"] for item in inactive_options["categories"]}
+    assert course.id not in {item["id"] for item in inactive_options["courses"]}
+    assert size.id not in {item["id"] for item in inactive_options["sizes"]}
+
+
+def test_list_all_products_includes_active_and_inactive_products(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    active_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Active listed product",
+            "unit_price": "10.00",
+        },
+    )
+    inactive_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Inactive listed product",
+            "unit_price": "12.00",
+        },
+    )
+    assert active_response.status_code == 201
+    assert inactive_response.status_code == 201
+    active_id = active_response.json()["id"]
+    inactive_id = inactive_response.json()["id"]
+
+    async def deactivate_product():
+        async with create_test_database() as db:
+            product = await db.get(Product, inactive_id)
+            assert product is not None
+            product.is_active = False
+            await db.commit()
+
+    asyncio.run(deactivate_product())
+
+    response = client.get("/products/list-all")
+
+    assert response.status_code == 200
+    products_by_id = {product["id"]: product for product in response.json()}
+    assert products_by_id[active_id]["is_active"] is True
+    assert products_by_id[inactive_id]["is_active"] is False
+
+
+def test_delete_product_soft_deletes_and_hides_product(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product to soft delete",
+            "unit_price": "10.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    response = client.delete(f"/products/delete-product/{product_id}")
+
+    assert response.status_code == 200
+    assert response.json() == {"detail": "Product deactivated successfully."}
+    assert all(
+        item["id"] != product_id for item in client.get("/products").json()
+    )
+
+    all_products_response = client.get("/products/list-all")
+    assert all_products_response.status_code == 200
+    deleted_product = next(
+        item for item in all_products_response.json() if item["id"] == product_id
+    )
+    assert deleted_product["is_active"] is False
+
+    async def verify_product_is_still_stored():
+        async with create_test_database() as db:
+            product = await db.get(Product, product_id)
+            assert product is not None
+            assert product.is_active is False
+
+    asyncio.run(verify_product_is_still_stored())
+
+
+def test_delete_inactive_product_is_idempotent(
+    client,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product deactivated twice",
+            "unit_price": "10.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    first_response = client.delete(f"/products/delete-product/{product_id}")
+    second_response = client.delete(f"/products/delete-product/{product_id}")
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert second_response.json() == first_response.json()
+
+
+def test_delete_missing_product_returns_not_found(client, product_references):
+    response = client.delete("/products/delete-product/999999")
+
+    assert response.status_code == 404
 
 
 def test_create_product_rejects_inactive_category(
@@ -277,3 +454,300 @@ def test_create_product_rejects_invalid_payload(client, product_references):
     )
 
     assert response.status_code == 422
+
+
+def test_edit_product_updates_fields_and_price_history(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Original product name",
+            "unit_price": "25.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={
+            "name": "Updated uniform shirt",
+            "description": None,
+            "unit_price": "27.50",
+        },
+    )
+
+    assert response.status_code == 200
+    product_data = response.json()
+    assert product_data["name"] == "Updated uniform shirt"
+    assert product_data["description"] is None
+    assert product_data["unit_price"] == "27.50"
+
+    async def verify_price_history():
+        async with create_test_database() as db:
+            history = list(
+                (
+                    await db.scalars(
+                        select(ProductPriceHistory)
+                        .where(ProductPriceHistory.product_id == product_id)
+                        .order_by(ProductPriceHistory.effective_from)
+                    )
+                ).all()
+            )
+            assert len(history) == 2
+            assert history[0].price == Decimal("25.00")
+            assert history[0].effective_until is not None
+            assert history[1].price == Decimal("27.50")
+            assert history[1].effective_until is None
+            assert (
+                history[0].effective_until == history[1].effective_from
+            )
+
+    asyncio.run(verify_price_history())
+
+
+def test_edit_product_rejects_duplicate_name_within_course(
+    client,
+    product_references,
+):
+    _, category, course, _ = product_references
+    first_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "course_id": course.id,
+            "name": "Existing course product",
+            "unit_price": "25.00",
+        },
+    )
+    second_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "course_id": course.id,
+            "name": "Another course product",
+            "unit_price": "25.00",
+        },
+    )
+    assert first_response.status_code == 201
+    assert second_response.status_code == 201
+
+    response = client.put(
+        f"/products/edit-product/{second_response.json()['id']}",
+        json={"name": "Existing course product"},
+    )
+
+    assert response.status_code == 409
+
+
+def test_edit_product_without_price_change_keeps_history_unchanged(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, course, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "course_id": course.id,
+            "name": "Product with course",
+            "unit_price": "15.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={"course_id": None},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["course_id"] is None
+
+    async def verify_price_history():
+        async with create_test_database() as db:
+            history = list(
+                (
+                    await db.scalars(
+                        select(ProductPriceHistory).where(
+                            ProductPriceHistory.product_id == product_id
+                        )
+                    )
+                ).all()
+            )
+            assert len(history) == 1
+            assert history[0].price == Decimal("15.00")
+            assert history[0].effective_until is None
+
+    asyncio.run(verify_price_history())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"name": None},
+        {"category_id": None},
+        {"unit_price": None},
+        {"sku": "removed-field"},
+        {"category_id": 999999},
+        {"course_id": 999999},
+        {"size_id": 999999},
+    ],
+)
+def test_edit_product_rejects_invalid_payload_or_references(
+    client,
+    product_references,
+    payload,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product to edit",
+            "unit_price": "15.00",
+        },
+    )
+    assert create_response.status_code == 201
+
+    response = client.put(
+        f"/products/edit-product/{create_response.json()['id']}",
+        json=payload,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("reference_name", "reference_model"),
+    [
+        ("category_id", Category),
+        ("course_id", Course),
+    ],
+)
+def test_edit_product_rejects_inactive_category_and_course(
+    client,
+    create_test_database,
+    product_references,
+    reference_name,
+    reference_model,
+):
+    _, category, course, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "course_id": course.id,
+            "name": "Product with active references",
+            "unit_price": "15.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+    reference = category if reference_name == "category_id" else course
+
+    async def deactivate_reference():
+        async with create_test_database() as db:
+            db_reference = await db.get(reference_model, reference.id)
+            assert db_reference is not None
+            db_reference.is_active = False
+            await db.commit()
+
+    asyncio.run(deactivate_reference())
+
+    response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={reference_name: reference.id},
+    )
+
+    assert response.status_code == 422
+
+
+def test_edit_product_returns_not_found_for_inactive_product(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Inactive product",
+            "unit_price": "15.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    async def deactivate_product():
+        async with create_test_database() as db:
+            product = await db.get(Product, product_id)
+            assert product is not None
+            product.is_active = False
+            await db.commit()
+
+    asyncio.run(deactivate_product())
+
+    response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={"name": "Cannot update"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_edit_product_rolls_back_when_open_price_history_is_missing(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product with missing price history",
+            "unit_price": "15.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    async def remove_price_history():
+        async with create_test_database() as db:
+            await db.execute(
+                delete(ProductPriceHistory).where(
+                    ProductPriceHistory.product_id == product_id
+                )
+            )
+            await db.commit()
+
+    asyncio.run(remove_price_history())
+
+    response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={
+            "name": "Should roll back",
+            "unit_price": "20.00",
+        },
+    )
+
+    assert response.status_code == 500
+
+    async def verify_product_was_not_updated():
+        async with create_test_database() as db:
+            product = await db.get(Product, product_id)
+            assert product is not None
+            assert product.name == "Product with missing price history"
+            assert product.unit_price == Decimal("15.00")
+
+    asyncio.run(verify_product_was_not_updated())

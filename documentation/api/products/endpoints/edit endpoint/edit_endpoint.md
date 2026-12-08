@@ -1,14 +1,12 @@
-# Proposed product edit endpoint
+# Product edit endpoint
 
-> **Proposal for review:** this endpoint is not implemented yet. The proposal
-> follows the current `Product` model and the existing product-create flow.
-
-## Proposed contract
+## Contract
 
 - **Method and path:** `PUT /products/edit-product/{product_id}`
 - **Authentication:** Required.
 - **Success:** `200 OK` with the updated product.
 - **Missing or inactive product:** `404 Not Found`.
+- **Duplicate name within a course:** `409 Conflict`.
 - **Invalid payload or references:** `422 Unprocessable Entity`.
 - **Database failure:** `500 Internal Server Error`; all changes are rolled
   back.
@@ -64,7 +62,7 @@ Return the updated product using the same response shape as product creation:
 }
 ```
 
-## Proposed flow
+## Flow
 
 ```mermaid
 flowchart TD
@@ -127,5 +125,7 @@ flowchart TD
   details should remain unchanged.
 
 Lock the product row and commit the product and any price-history changes in a
-single transaction. The current model has no product uniqueness constraint, so
-this proposal does not include a `409 Conflict` response.
+single transaction. The database enforces uniqueness for `(course_id, name)`;
+editing a product to a name already used by another product in the same course
+returns `409 Conflict`. When `course_id` is `null`, database null semantics
+allow multiple products with the same name.
