@@ -65,6 +65,25 @@ async def get_all_products(db: AsyncSession) -> list[Product]:
     return list(result.scalars().all())
 
 
+async def get_product_price_history(
+    db: AsyncSession,
+    product_id: int,
+) -> list[ProductPriceHistory]:
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise ProductNotFound(f"Product with id {product_id} was not found.")
+
+    result = await db.scalars(
+        select(ProductPriceHistory)
+        .where(ProductPriceHistory.product_id == product_id)
+        .order_by(
+            ProductPriceHistory.effective_from,
+            ProductPriceHistory.id,
+        )
+    )
+    return list(result.all())
+
+
 
 async def add_product(
     db: AsyncSession,

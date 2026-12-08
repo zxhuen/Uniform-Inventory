@@ -511,6 +511,130 @@ def test_edit_product_updates_fields_and_price_history(
     asyncio.run(verify_price_history())
 
 
+def test_list_product_price_history_returns_prices_in_chronological_order(
+    client,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product with price history",
+            "unit_price": "25.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    update_response = client.put(
+        f"/products/edit-product/{product_id}",
+        json={"unit_price": "27.50"},
+    )
+    assert update_response.status_code == 200
+
+    response = client.get(f"/products/{product_id}/price-history")
+
+    assert response.status_code == 200
+    price_history = response.json()
+    assert len(price_history) == 2
+    assert [item["price"] for item in price_history] == ["25.00", "27.50"]
+    assert price_history[0]["product_id"] == product_id
+    assert price_history[0]["effective_until"] is not None
+    assert price_history[1]["effective_until"] is None
+    assert (
+        price_history[0]["effective_until"]
+        == price_history[1]["effective_from"]
+    )
+
+
+def test_list_product_price_history_returns_empty_list_when_product_has_no_history(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Product with cleared price history",
+            "unit_price": "25.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    async def remove_history():
+        async with create_test_database() as db:
+            await db.execute(
+                delete(ProductPriceHistory).where(
+                    ProductPriceHistory.product_id == product_id
+                )
+            )
+            await db.commit()
+
+    asyncio.run(remove_history())
+
+    response = client.get(f"/products/{product_id}/price-history")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_list_product_price_history_is_available_for_inactive_product(
+    client,
+    create_test_database,
+    product_references,
+):
+    _, category, _, _ = product_references
+    create_response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": "Inactive product price history",
+            "unit_price": "25.00",
+        },
+    )
+    assert create_response.status_code == 201
+    product_id = create_response.json()["id"]
+
+    async def deactivate_product():
+        async with create_test_database() as db:
+            product = await db.get(Product, product_id)
+            assert product is not None
+            product.is_active = False
+            await db.commit()
+
+    asyncio.run(deactivate_product())
+
+    response = client.get(f"/products/{product_id}/price-history")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["price"] == "25.00"
+
+
+@pytest.mark.parametrize("product_id", [0, -1])
+def test_list_product_price_history_rejects_non_positive_product_id(
+    client,
+    product_references,
+    product_id,
+):
+    response = client.get(f"/products/{product_id}/price-history")
+
+    assert response.status_code == 422
+
+
+def test_list_product_price_history_returns_not_found_for_missing_product(
+    client,
+    product_references,
+):
+    response = client.get("/products/999999/price-history")
+
+    assert response.status_code == 404
+
+
 def test_edit_product_rejects_duplicate_name_within_course(
     client,
     product_references,

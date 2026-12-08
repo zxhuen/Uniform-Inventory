@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +11,7 @@ from app.modules.auth.auth_services import get_current_user
 from app.modules.products.products_schema import (
     ProductCreateSchema,
     ProductFormOptionsResponse,
+    ProductPriceHistoryResponse,
     ProductResponse,
     ProductUpdateSchema,
 )
@@ -22,6 +23,7 @@ from app.modules.products.products_services import (
     add_product,
     deactivate_product,
     get_all_products,
+    get_product_price_history,
     get_products,
     update_product,
 )
@@ -93,6 +95,30 @@ async def list_all_products(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to retrieve products.",
+        ) from exc
+
+
+@router.get(
+    "/{product_id}/price-history",
+    response_model=list[ProductPriceHistoryResponse],
+)
+async def list_product_price_history(
+    product_id: int = Path(gt=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[ProductPriceHistoryResponse]:
+    try:
+        return await get_product_price_history(db, product_id)
+    except ProductNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to retrieve product price history")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to retrieve product price history.",
         ) from exc
 
 
@@ -187,4 +213,3 @@ async def delete_product(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to deactivate product.",
         ) from exc
-

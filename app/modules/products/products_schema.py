@@ -115,3 +115,14 @@ class ProductFormOptionsResponse(BaseModel):
     categories: list[CategoryResponse]
     sizes: list[SizeResponse]
     courses: list[CourseResponse]
+
+
+class ProductPriceHistoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int
+    price: Decimal
+    effective_from: datetime
+    effective_until: datetime | None
+    created_at: datetime
