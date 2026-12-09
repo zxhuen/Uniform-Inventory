@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, String, Uuid, func, text
+from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -20,8 +20,8 @@ class StockOrder(Base):
     __tablename__ = "stock_orders"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
-    reference_number: Mapped[str] = mapped_column(
-        String(50), unique=True, nullable=False
+    reference_number: Mapped[UUID] = mapped_column(
+        Uuid, unique=True, nullable=False, default=uuid4
     )
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     status: Mapped[StockOrderStatus] = mapped_column(
