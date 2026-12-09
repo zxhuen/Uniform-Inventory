@@ -24,6 +24,10 @@ class StockOrderConflict(Exception):
     pass
 
 
+class StockOrderNotFound(Exception):
+    pass
+
+
 async def list_orderable_products(
     db: AsyncSession,
 ) -> list[OrderableProductResponse]:
@@ -61,6 +65,7 @@ async def list_stock_orders(db: AsyncSession) -> list[StockOrderReadResponse]:
             StockOrderItem.stock_order_id == StockOrder.id,
         )
         .join(Product, Product.id == StockOrderItem.product_id)
+        .where(StockOrder.is_active.is_(True))
         .order_by(StockOrder.ordered_at.desc(), StockOrder.id, StockOrderItem.id)
     )
     result = await db.execute(statement)
@@ -93,6 +98,31 @@ async def list_stock_orders(db: AsyncSession) -> list[StockOrderReadResponse]:
         )
 
     return list(orders_by_id.values())
+
+
+async def deactivate_stock_order(db: AsyncSession, stock_order_id: UUID) -> None:
+    try:
+        result = await db.execute(
+            select(StockOrder)
+            .where(StockOrder.id == stock_order_id)
+            .with_for_update()
+        )
+        stock_order = result.scalar_one_or_none()
+        if stock_order is None:
+            raise StockOrderNotFound(
+                f"Stock order with id {stock_order_id} was not found."
+            )
+        if not stock_order.is_active:
+            return
+
+        stock_order.is_active = False
+        await db.commit()
+    except StockOrderNotFound:
+        await db.rollback()
+        raise
+    except SQLAlchemyError:
+        await db.rollback()
+        raise
 
 
 def _is_stock_order_unique_conflict(error: IntegrityError) -> bool:

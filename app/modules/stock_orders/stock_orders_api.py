@@ -1,4 +1,5 @@
 import logging
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,8 +16,10 @@ from app.modules.stock_orders.stock_orders_schema import (
 )
 from app.modules.stock_orders.stock_orders_services import (
     StockOrderConflict,
+    StockOrderNotFound,
     StockOrderProductNotFound,
     create_stock_order,
+    deactivate_stock_order,
     list_orderable_products,
     list_stock_orders,
 )
@@ -87,4 +90,26 @@ async def create_stock_order_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to create stock order.",
+        ) from exc
+
+
+@router.delete("/{stock_order_id}")
+async def delete_stock_order_endpoint(
+    stock_order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    try:
+        await deactivate_stock_order(db, stock_order_id)
+        return {"detail": "Stock order deactivated successfully."}
+    except StockOrderNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to deactivate stock order")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to deactivate stock order.",
         ) from exc

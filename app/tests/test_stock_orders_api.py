@@ -173,6 +173,64 @@ def test_list_stock_orders_returns_items_with_product_details(
     assert item["product"]["name"].startswith("Stock order product 0 ")
 
 
+def test_delete_stock_order_deactivates_and_hides_order(
+    client,
+    create_test_database,
+    stock_order_references,
+):
+    _, _, product_ids = stock_order_references
+    create_response = client.post(
+        "/stock-orders/add-stock-order",
+        json={
+            "items": [
+                {
+                    "product_id": product_ids[0],
+                    "ordered_quantity": 4,
+                    "unit_cost": "7.25",
+                }
+            ]
+        },
+    )
+    assert create_response.status_code == 201
+    order_id = UUID(create_response.json()["id"])
+
+    first_response = client.delete(f"/stock-orders/{order_id}")
+    second_response = client.delete(f"/stock-orders/{order_id}")
+
+    assert first_response.status_code == 200
+    assert first_response.json() == {
+        "detail": "Stock order deactivated successfully."
+    }
+    assert second_response.status_code == 200
+    assert second_response.json() == first_response.json()
+    assert client.get("/stock-orders").json() == []
+
+    async def verify_order_history_is_preserved():
+        async with create_test_database() as db:
+            order = await db.get(StockOrder, order_id)
+            items = list(
+                (
+                    await db.scalars(
+                        select(StockOrderItem).where(
+                            StockOrderItem.stock_order_id == order_id
+                        )
+                    )
+                ).all()
+            )
+            assert order is not None
+            assert order.is_active is False
+            assert order.status.value == "ordered"
+            assert len(items) == 1
+
+    asyncio.run(verify_order_history_is_preserved())
+
+
+def test_delete_stock_order_returns_not_found(client, stock_order_references):
+    response = client.delete(f"/stock-orders/{uuid4()}")
+
+    assert response.status_code == 404
+
+
 def test_list_orderable_products_includes_category_and_filters_inactive_records(
     client,
     create_test_database,
