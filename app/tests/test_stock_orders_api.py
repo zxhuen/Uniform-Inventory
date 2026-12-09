@@ -9,9 +9,13 @@ from app.models import (
     Category,
     Inventory,
     InventoryMovement,
+    InventoryMovementType,
     Product,
     StockOrder,
     StockOrderItem,
+    StockOrderStatus,
+    StockReceipt,
+    StockReceiptItem,
     User,
 )
 from app.modules.auth.auth_services import get_current_user
@@ -50,6 +54,25 @@ def stock_order_references(client, create_test_database):
             order_ids = select(StockOrder.id).where(
                 StockOrder.created_by == user.id
             )
+            receipt_ids = select(StockReceipt.id).where(
+                StockReceipt.stock_order_id.in_(order_ids)
+            )
+            receipt_item_ids = select(StockReceiptItem.id).where(
+                StockReceiptItem.stock_receipt_id.in_(receipt_ids)
+            )
+            await db.execute(
+                delete(InventoryMovement).where(
+                    InventoryMovement.stock_receipt_item_id.in_(receipt_item_ids)
+                )
+            )
+            await db.execute(
+                delete(StockReceiptItem).where(
+                    StockReceiptItem.stock_receipt_id.in_(receipt_ids)
+                )
+            )
+            await db.execute(
+                delete(StockReceipt).where(StockReceipt.stock_order_id.in_(order_ids))
+            )
             await db.execute(
                 delete(StockOrderItem).where(
                     StockOrderItem.stock_order_id.in_(order_ids)
@@ -57,6 +80,13 @@ def stock_order_references(client, create_test_database):
             )
             await db.execute(
                 delete(StockOrder).where(StockOrder.created_by == user.id)
+            )
+            await db.execute(
+                delete(Inventory).where(
+                    Inventory.product_id.in_(
+                        select(Product.id).where(Product.category_id == category.id)
+                    )
+                )
             )
             await db.execute(
                 delete(Product).where(Product.category_id == category.id)
@@ -171,6 +201,291 @@ def test_list_stock_orders_returns_items_with_product_details(
     assert item["unit_cost"] == "7.25"
     assert item["product"]["id"] == product_ids[0]
     assert item["product"]["name"].startswith("Stock order product 0 ")
+
+
+def test_receive_stock_order_items_tracks_partial_and_complete_receipts(
+    client,
+    create_test_database,
+    stock_order_references,
+):
+    user, _, product_ids = stock_order_references
+    create_response = client.post(
+        "/stock-orders/add-stock-order",
+        json={
+            "items": [
+                {
+                    "product_id": product_ids[0],
+                    "ordered_quantity": 5,
+                    "unit_cost": "7.25",
+                },
+                {
+                    "product_id": product_ids[1],
+                    "ordered_quantity": 2,
+                    "unit_cost": "8.00",
+                },
+            ]
+        },
+    )
+    assert create_response.status_code == 201
+    order_id = UUID(create_response.json()["id"])
+    order_item_ids = {
+        item["product_id"]: item["id"] for item in create_response.json()["items"]
+    }
+
+    async def create_inventory_records():
+        async with create_test_database() as db:
+            db.add_all([Inventory(product_id=product_id) for product_id in product_ids])
+            await db.commit()
+
+    asyncio.run(create_inventory_records())
+
+    first_receipt_payload = {
+        "items": [
+            {
+                "stock_order_item_id": order_item_ids[product_ids[0]],
+                "received_quantity": 2,
+            }
+        ],
+        "notes": "First delivery",
+    }
+    first_response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json=first_receipt_payload,
+        headers={"Idempotency-Key": "stock-receipt-first"},
+    )
+    assert first_response.status_code == 201
+    first_receipt = first_response.json()
+    assert first_receipt["received_by"] == str(user.id)
+    assert first_receipt["notes"] == "First delivery"
+    assert first_receipt["items"][0]["received_quantity"] == 2
+
+    replay_response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json=first_receipt_payload,
+        headers={"Idempotency-Key": "stock-receipt-first"},
+    )
+    assert replay_response.status_code == 201
+    assert replay_response.json() == first_receipt
+
+    mismatched_replay_response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json={
+            "items": [
+                {
+                    "stock_order_item_id": order_item_ids[product_ids[0]],
+                    "received_quantity": 1,
+                }
+            ],
+            "notes": "First delivery",
+        },
+        headers={"Idempotency-Key": "stock-receipt-first"},
+    )
+    assert mismatched_replay_response.status_code == 409
+
+    partial_order_response = client.get("/stock-orders")
+    assert partial_order_response.status_code == 200
+    order_data = partial_order_response.json()[0]
+    assert order_data["status"] == "partially_received"
+    first_order_item = next(
+        item
+        for item in order_data["items"]
+        if item["id"] == order_item_ids[product_ids[0]]
+    )
+    assert first_order_item["received_quantity"] == 2
+    assert first_order_item["remaining_quantity"] == 3
+    assert len(order_data["receipts"]) == 1
+    assert len(order_data["receipts"][0]["items"]) == 1
+
+    second_response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json={
+            "items": [
+                {
+                    "stock_order_item_id": order_item_ids[product_ids[0]],
+                    "received_quantity": 3,
+                },
+                {
+                    "stock_order_item_id": order_item_ids[product_ids[1]],
+                    "received_quantity": 2,
+                },
+            ]
+        },
+        headers={"Idempotency-Key": "stock-receipt-second"},
+    )
+    assert second_response.status_code == 201
+
+    async def verify_receipt_inventory_and_movement_history():
+        async with create_test_database() as db:
+            order = await db.get(StockOrder, order_id)
+            inventories = list(
+                (
+                    await db.scalars(
+                        select(Inventory)
+                        .where(Inventory.product_id.in_(product_ids))
+                        .order_by(Inventory.product_id)
+                    )
+                ).all()
+            )
+            receipts = list(
+                (
+                    await db.scalars(
+                        select(StockReceipt).where(
+                            StockReceipt.stock_order_id == order_id
+                        )
+                    )
+                ).all()
+            )
+            movements = list(
+                (
+                    await db.scalars(
+                        select(InventoryMovement).where(
+                            InventoryMovement.product_id.in_(product_ids)
+                        )
+                    )
+                ).all()
+            )
+            assert order is not None
+            assert order.status.value == "received"
+            assert [inventory.on_hand_quantity for inventory in inventories] == [5, 2]
+            assert len(receipts) == 2
+            assert len(movements) == 3
+            assert all(
+                movement.movement_type == InventoryMovementType.stock_in
+                and movement.stock_receipt_item_id is not None
+                for movement in movements
+            )
+
+    asyncio.run(verify_receipt_inventory_and_movement_history())
+
+    completed_orders = client.get("/stock-orders").json()
+    assert completed_orders[0]["status"] == "received"
+    assert len(completed_orders[0]["receipts"]) == 2
+    assert all(
+        item["remaining_quantity"] == 0
+        for item in completed_orders[0]["items"]
+    )
+
+
+def test_receive_stock_order_rejects_over_receipt_without_changes(
+    client,
+    create_test_database,
+    stock_order_references,
+):
+    _, _, product_ids = stock_order_references
+    create_response = client.post(
+        "/stock-orders/add-stock-order",
+        json={
+            "items": [
+                {
+                    "product_id": product_ids[0],
+                    "ordered_quantity": 2,
+                    "unit_cost": "7.25",
+                }
+            ]
+        },
+    )
+    order_id = UUID(create_response.json()["id"])
+    order_item_id = create_response.json()["items"][0]["id"]
+
+    async def create_inventory_record():
+        async with create_test_database() as db:
+            db.add(Inventory(product_id=product_ids[0]))
+            await db.commit()
+
+    asyncio.run(create_inventory_record())
+
+    response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json={
+            "items": [
+                {
+                    "stock_order_item_id": order_item_id,
+                    "received_quantity": 3,
+                }
+            ]
+        },
+        headers={"Idempotency-Key": "stock-receipt-too-many"},
+    )
+
+    assert response.status_code == 422
+
+    async def verify_no_receipt_or_inventory_change():
+        async with create_test_database() as db:
+            inventory = await db.scalar(
+                select(Inventory).where(Inventory.product_id == product_ids[0])
+            )
+            receipt = await db.scalar(
+                select(StockReceipt).where(StockReceipt.stock_order_id == order_id)
+            )
+            assert inventory is not None
+            assert inventory.on_hand_quantity == 0
+            assert receipt is None
+
+    asyncio.run(verify_no_receipt_or_inventory_change())
+
+
+def test_receive_stock_order_rejects_cancelled_order(
+    client,
+    create_test_database,
+    stock_order_references,
+):
+    _, _, product_ids = stock_order_references
+    create_response = client.post(
+        "/stock-orders/add-stock-order",
+        json={
+            "items": [
+                {
+                    "product_id": product_ids[0],
+                    "ordered_quantity": 2,
+                    "unit_cost": "7.25",
+                }
+            ]
+        },
+    )
+    order_id = UUID(create_response.json()["id"])
+    order_item_id = create_response.json()["items"][0]["id"]
+
+    async def cancel_order_and_create_inventory_record():
+        async with create_test_database() as db:
+            order = await db.get(StockOrder, order_id)
+            assert order is not None
+            order.status = StockOrderStatus.cancelled
+            db.add(Inventory(product_id=product_ids[0]))
+            await db.commit()
+
+    asyncio.run(cancel_order_and_create_inventory_record())
+
+    response = client.post(
+        f"/stock-orders/{order_id}/receipts",
+        json={
+            "items": [
+                {
+                    "stock_order_item_id": order_item_id,
+                    "received_quantity": 1,
+                }
+            ]
+        },
+        headers={"Idempotency-Key": "cancelled-stock-receipt"},
+    )
+
+    assert response.status_code == 409
+
+    async def verify_cancelled_order_was_not_changed():
+        async with create_test_database() as db:
+            inventory = await db.scalar(
+                select(Inventory).where(Inventory.product_id == product_ids[0])
+            )
+            receipt = await db.scalar(
+                select(StockReceipt).where(StockReceipt.stock_order_id == order_id)
+            )
+            order = await db.get(StockOrder, order_id)
+            assert inventory is not None
+            assert inventory.on_hand_quantity == 0
+            assert receipt is None
+            assert order is not None
+            assert order.status.value == "cancelled"
+
+    asyncio.run(verify_cancelled_order_was_not_changed())
 
 
 def test_delete_stock_order_deactivates_and_hides_order(

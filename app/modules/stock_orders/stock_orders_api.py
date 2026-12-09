@@ -1,7 +1,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,16 +12,22 @@ from app.modules.stock_orders.stock_orders_schema import (
     OrderableProductResponse,
     StockOrderCreateResponse,
     StockOrderCreateSchema,
+    StockOrderReceiveSchema,
     StockOrderReadResponse,
+    StockReceiptResponse,
 )
 from app.modules.stock_orders.stock_orders_services import (
     StockOrderConflict,
+    StockOrderInventoryRecordNotFound,
+    StockOrderItemNotFound,
     StockOrderNotFound,
     StockOrderProductNotFound,
+    StockOrderReceiveValidationError,
     create_stock_order,
     deactivate_stock_order,
     list_orderable_products,
     list_stock_orders,
+    receive_stock_order_items,
 )
 
 
@@ -90,6 +96,60 @@ async def create_stock_order_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to create stock order.",
+        ) from exc
+
+
+@router.post(
+    "/{stock_order_id}/receipts",
+    response_model=StockReceiptResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def receive_stock_order_items_endpoint(
+    stock_order_id: UUID,
+    receive_data: StockOrderReceiveSchema,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> StockReceiptResponse:
+    try:
+        return await receive_stock_order_items(
+            db,
+            stock_order_id,
+            receive_data,
+            current_user,
+            idempotency_key,
+        )
+    except StockOrderNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except StockOrderItemNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except StockOrderReceiveValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except StockOrderConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except StockOrderInventoryRecordNotFound as exc:
+        logger.exception("Stock-order receipt encountered missing inventory")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to receive stock order.",
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to receive stock order")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to receive stock order.",
         ) from exc
 
 

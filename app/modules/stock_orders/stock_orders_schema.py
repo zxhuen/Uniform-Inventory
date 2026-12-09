@@ -28,6 +28,27 @@ class StockOrderCreateSchema(BaseModel):
         return self
 
 
+class StockOrderReceiveItemSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stock_order_item_id: int = Field(gt=0, strict=True)
+    received_quantity: int = Field(gt=0, strict=True)
+
+
+class StockOrderReceiveSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[StockOrderReceiveItemSchema] = Field(min_length=1)
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def stock_order_item_ids_must_be_unique(self) -> "StockOrderReceiveSchema":
+        item_ids = [item.stock_order_item_id for item in self.items]
+        if len(item_ids) != len(set(item_ids)):
+            raise ValueError("Each stock_order_item_id may only appear once.")
+        return self
+
+
 class StockOrderItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -64,7 +85,30 @@ class StockOrderProductResponse(BaseModel):
 
 
 class StockOrderItemDetailResponse(StockOrderItemResponse):
+    received_quantity: int
+    remaining_quantity: int
     product: StockOrderProductResponse
+
+
+class StockReceiptItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    stock_receipt_id: UUID
+    stock_order_item_id: int
+    received_quantity: int
+    created_at: datetime
+
+
+class StockReceiptResponse(BaseModel):
+    id: UUID
+    stock_order_id: UUID
+    reference_number: str | None
+    received_by: UUID
+    received_at: datetime
+    notes: str | None
+    created_at: datetime
+    items: list[StockReceiptItemResponse]
 
 
 class StockOrderReadResponse(BaseModel):
@@ -75,6 +119,7 @@ class StockOrderReadResponse(BaseModel):
     ordered_at: datetime
     updated_at: datetime
     items: list[StockOrderItemDetailResponse]
+    receipts: list[StockReceiptResponse] = Field(default_factory=list)
 
 
 class StockOrderCategoryResponse(BaseModel):
