@@ -221,18 +221,24 @@ async def receive_stock_order_items(
     received_by: User,
     idempotency_key: str,
 ) -> StockReceiptResponse:
+    # Normalize the client key first.  A whitespace-only key is not useful
+    # as an identifier, so reject it before any database work begins.
     idempotency_key = idempotency_key.strip()
     if not idempotency_key:
         raise StockOrderReceiveValidationError(
             "The Idempotency-Key header must not be blank."
         )
 
+    # Convert the submitted item list into a lookup mapping.  This makes
+    # item comparisons and later inventory updates simpler and faster.
     requested_quantities = {
         item.stock_order_item_id: item.received_quantity
         for item in receive_data.items
     }
 
     try:
+        # Lock the stock order row while this transaction is active.  This
+        # prevents two concurrent receipts from racing while updating totals.
         stock_order = await db.scalar(
             select(StockOrder)
             .where(StockOrder.id == stock_order_id)
@@ -243,12 +249,15 @@ async def receive_stock_order_items(
                 f"Stock order with id {stock_order_id} was not found."
             )
 
+        # A repeated Idempotency-Key represents the same logical request.
         existing_receipt = await db.scalar(
             select(StockReceipt).where(
                 StockReceipt.idempotency_key == idempotency_key
             )
         )
         if existing_receipt is not None:
+            # Load the original receipt items and compare every receipt-related
+            # field with this retry before returning the cached response.
             existing_items_result = await db.scalars(
                 select(StockReceiptItem)
                 .where(StockReceiptItem.stock_receipt_id == existing_receipt.id)
@@ -268,13 +277,18 @@ async def receive_stock_order_items(
                 raise StockOrderConflict(
                     "The Idempotency-Key was already used for a different receipt."
                 )
+            # Serialize the existing database records into the API response.
+            # Roll back because this successful-looking retry performs no writes.
             response = _stock_receipt_response(existing_receipt, existing_items)
             await db.rollback()
             return response
 
+        # Cancelled orders are terminal: they must never accept stock again.
         if stock_order.status == StockOrderStatus.cancelled:
             raise StockOrderConflict("Cancelled stock orders cannot receive items.")
 
+        # Lock and load all line items for this order.  The mapping supplies
+        # ordered quantities and product IDs for every submitted item ID.
         order_items_result = await db.scalars(
             select(StockOrderItem)
             .where(StockOrderItem.stock_order_id == stock_order_id)
@@ -283,6 +297,7 @@ async def receive_stock_order_items(
         )
         order_items = list(order_items_result.all())
         order_items_by_id = {item.id: item for item in order_items}
+        # Reject item IDs that do not belong to the locked stock order.
         missing_item_ids = sorted(set(requested_quantities) - set(order_items_by_id))
         if missing_item_ids:
             raise StockOrderItemNotFound(
@@ -291,6 +306,9 @@ async def receive_stock_order_items(
                 + "."
             )
 
+        # Sum quantities already received for only the submitted line items.
+        # Subtracting these totals from the ordered quantities gives the
+        # remaining quantity that this request is allowed to receive.
         previous_totals_result = await db.execute(
             select(
                 StockReceiptItem.stock_order_item_id,
@@ -313,6 +331,8 @@ async def receive_stock_order_items(
                     f"item {item_id}; only {remaining_quantity} remain."
                 )
 
+        # Collect the unique products affected by this receipt, then lock
+        # their inventory rows before changing the on-hand quantities.
         product_ids = sorted(
             {order_items_by_id[item_id].product_id for item_id in requested_quantities}
         )
@@ -333,6 +353,8 @@ async def receive_stock_order_items(
                 + "."
             )
 
+        # Build the parent receipt and its item rows in memory.  Both become
+        # database records once db.flush() writes and validates their IDs.
         receipt = StockReceipt(
             stock_order_id=stock_order_id,
             received_by=received_by.id,
@@ -349,6 +371,8 @@ async def receive_stock_order_items(
         db.add(receipt)
         await db.flush()
 
+        # Each receipt item increases the matching product's on-hand stock
+        # and creates an audit record showing the source receipt and user.
         for receipt_item in receipt.items:
             order_item = order_items_by_id[receipt_item.stock_order_item_id]
             inventory = inventories_by_product[order_item.product_id]
@@ -364,6 +388,8 @@ async def receive_stock_order_items(
                 )
             )
 
+        # Recalculate received totals for the complete order, not just the
+        # items in this request, before deciding the new order status.
         all_totals_result = await db.execute(
             select(
                 StockReceiptItem.stock_order_item_id,
@@ -377,6 +403,7 @@ async def receive_stock_order_items(
             .group_by(StockReceiptItem.stock_order_item_id)
         )
         all_totals = dict(all_totals_result.all())
+        # The order is received only when every line has reached its ordered total.
         fully_received = all(
             all_totals.get(item.id, 0) >= item.ordered_quantity
             for item in order_items
@@ -387,6 +414,8 @@ async def receive_stock_order_items(
             else StockOrderStatus.partially_received
         )
 
+        # Flush all changes, reload the parent receipt, and load the final
+        # item rows so the response reflects the exact committed state.
         await db.flush()
         await db.refresh(receipt)
         receipt_items_result = await db.scalars(
@@ -398,13 +427,17 @@ async def receive_stock_order_items(
             receipt,
             list(receipt_items_result.all()),
         )
+        # Commit only after every validation and stock update succeeds.
         await db.commit()
         return response
     except IntegrityError as exc:
+        # A concurrent request may have created the same idempotency key just
+        # after the initial lookup. Roll back, then verify and reuse it.
         await db.rollback()
         if not _is_receipt_idempotency_conflict(exc):
             raise
 
+        # Look up the receipt that won the concurrent insert.
         existing_receipt = await db.scalar(
             select(StockReceipt).where(
                 StockReceipt.idempotency_key == idempotency_key
@@ -442,9 +475,11 @@ async def receive_stock_order_items(
         StockOrderReceiveValidationError,
         StockOrderInventoryRecordNotFound,
     ):
+        # Domain/validation failures leave no partial writes behind.
         await db.rollback()
         raise
     except SQLAlchemyError:
+        # Unexpected database failures also roll back the whole transaction.
         await db.rollback()
         raise
 
