@@ -214,6 +214,54 @@ async def list_stock_orders(db: AsyncSession) -> list[StockOrderReadResponse]:
     return list(orders_by_id.values())
 
 
+async def list_stock_order_receipts(
+    db: AsyncSession,
+    stock_order_id: UUID,
+) -> list[StockReceiptResponse]:
+    stock_order = await db.get(StockOrder, stock_order_id)
+    if stock_order is None:
+        raise StockOrderNotFound(
+            f"Stock order with id {stock_order_id} was not found."
+        )
+
+    receipt_rows_result = await db.execute(
+        select(StockReceipt, StockReceiptItem)
+        .outerjoin(
+            StockReceiptItem,
+            StockReceiptItem.stock_receipt_id == StockReceipt.id,
+        )
+        .where(StockReceipt.stock_order_id == stock_order_id)
+        .order_by(
+            StockReceipt.received_at,
+            StockReceipt.id,
+            StockReceiptItem.id,
+        )
+    )
+
+    receipts_by_id: dict[UUID, StockReceiptResponse] = {}
+    for receipt, receipt_item in receipt_rows_result.all():
+        receipt_response = receipts_by_id.get(receipt.id)
+        if receipt_response is None:
+            receipt_response = StockReceiptResponse(
+                id=receipt.id,
+                stock_order_id=receipt.stock_order_id,
+                reference_number=receipt.reference_number,
+                received_by=receipt.received_by,
+                received_at=receipt.received_at,
+                notes=receipt.notes,
+                created_at=receipt.created_at,
+                items=[],
+            )
+            receipts_by_id[receipt.id] = receipt_response
+
+        if receipt_item is not None:
+            receipt_response.items.append(
+                StockReceiptItemResponse.model_validate(receipt_item)
+            )
+
+    return list(receipts_by_id.values())
+
+
 async def receive_stock_order_items(
     db: AsyncSession,
     stock_order_id: UUID,

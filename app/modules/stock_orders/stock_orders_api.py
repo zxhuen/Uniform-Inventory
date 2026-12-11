@@ -26,6 +26,7 @@ from app.modules.stock_orders.stock_orders_services import (
     create_stock_order,
     deactivate_stock_order,
     list_orderable_products,
+    list_stock_order_receipts,
     list_stock_orders,
     receive_stock_order_items,
 )
@@ -96,6 +97,30 @@ async def create_stock_order_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to create stock order.",
+        ) from exc
+
+
+@router.get(
+    "/{stock_order_id}/receipts",
+    response_model=list[StockReceiptResponse],
+)
+async def get_stock_order_receipts_endpoint(
+    stock_order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[StockReceiptResponse]:
+    try:
+        return await list_stock_order_receipts(db, stock_order_id)
+    except StockOrderNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to retrieve stock-order receipts")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to retrieve stock-order receipts.",
         ) from exc
 
 

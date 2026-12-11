@@ -296,6 +296,17 @@ def test_receive_stock_order_items_tracks_partial_and_complete_receipts(
     assert len(order_data["receipts"]) == 1
     assert len(order_data["receipts"][0]["items"]) == 1
 
+    receipt_details_response = client.get(
+        f"/stock-orders/{order_id}/receipts"
+    )
+    assert receipt_details_response.status_code == 200
+    receipt_details = receipt_details_response.json()
+    assert len(receipt_details) == 1
+    assert receipt_details[0]["id"] == first_receipt["id"]
+    assert receipt_details[0]["stock_order_id"] == str(order_id)
+    assert receipt_details[0]["notes"] == "First delivery"
+    assert receipt_details[0]["items"][0]["received_quantity"] == 2
+
     second_response = client.post(
         f"/stock-orders/{order_id}/receipts",
         json={
@@ -364,6 +375,19 @@ def test_receive_stock_order_items_tracks_partial_and_complete_receipts(
         item["remaining_quantity"] == 0
         for item in completed_orders[0]["items"]
     )
+    receipt_details = client.get(
+        f"/stock-orders/{order_id}/receipts"
+    ).json()
+    assert len(receipt_details) == 2
+
+
+def test_get_stock_order_receipts_returns_not_found_for_unknown_order(
+    client,
+    stock_order_references,
+):
+    response = client.get(f"/stock-orders/{uuid4()}/receipts")
+
+    assert response.status_code == 404
 
 
 def test_receive_stock_order_rejects_over_receipt_without_changes(
