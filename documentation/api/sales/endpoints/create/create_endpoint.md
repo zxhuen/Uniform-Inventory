@@ -53,28 +53,34 @@ flowchart TD
     J -- No --> G
     J -- Yes --> K{Any duplicate product_id in items?}
     K -- Yes --> L[Return 422 Duplicate product_id in items]
-    K -- No --> M[Load student by student_id]
+    K -- No --> M[Lookup student by student_id]
     M --> N{Student exists?}
-    N -- No --> O[Return 404 Student not found]
-    N -- Yes --> P[Load all referenced products by product_id list]
-    P --> Q{All products found and active/valid?}
-    Q -- No --> R[Return 422 Invalid or inactive product reference(s)]
-    Q -- Yes --> S[Resolve snapshots for each item from product data]
-    S --> T[Compute line amounts and total_amount]
-    T --> U[Begin database transaction]
-    U --> V[Insert sales_orders header]
-    V --> W[Generate reference_number and set created_by, totals, default statuses]
-    W --> X[Insert sales_order_items rows with snapshots, quantity, amount]
-    X --> Y{All inserts succeed?}
-    Y -- No --> Z[Rollback transaction]
-    Z --> AA{Unique/constraint violation?}
-    AA -- Yes --> AB[Return 409 Conflict]
-    AA -- No --> AC[Return 500 Internal Server Error]
-    Y -- Yes --> AD[Commit transaction]
-    AD --> AE[Return 201 Created with sales order and items]
+    N -- Yes --> O[Use existing student record from lookup]
+    N -- No --> P[Create new student record from provided/requested student data]
+    P --> Q{Student created successfully?}
+    Q -- No --> R[Return 422 or 500 depending on validation/db error]
+    Q -- Yes --> S[Use newly created student record]
+    O --> T[Load all referenced products by product_id list]
+    S --> T
+    T --> U{All products found and active/valid?}
+    U -- No --> V[Return 422 Invalid or inactive product reference(s)]
+    U -- Yes --> W[Resolve snapshots for each item from product data]
+    W --> X[Compute line amounts and total_amount]
+    X --> Y[Begin database transaction]
+    Y --> Z[Insert sales_orders header using resolved student_id]
+    Z --> AA[Generate reference_number and set created_by, totals, default statuses]
+    AA --> AB[Insert sales_order_items rows with snapshots, quantity, amount]
+    AB --> AC{All inserts succeed?}
+    AC -- No --> AD[Rollback transaction]
+    AD --> AE{Unique/constraint violation?}
+    AE -- Yes --> AF[Return 409 Conflict]
+    AE -- No --> AG[Return 500 Internal Server Error]
+    AC -- Yes --> AH[Commit transaction]
+    AH --> AI[Return 201 Created with sales order and items]
 ```
 
 ## Notes
 
+- Student handling: if a student with the given `student_id` exists, use that record; if not, create a new student using the student data provided in the request (or the defined creation fields for this endpoint) and then use the created record for the order.
 - Creating a sales order does not record payments or releases by itself; those are handled by separate endpoints (e.g., payments/releases workflows).
 - Inventory reservation/deduction behavior (if any) should be defined explicitly (on create, on payment, or on release) and can be added to this flow later.

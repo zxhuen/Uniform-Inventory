@@ -18,6 +18,7 @@ from app.modules.inventory_movements.inventory_movements_api import (
     router as inventory_movements_router,
 )
 from app.modules.products.products_api import router as products_router
+from app.modules.sales.sales_api import router as sales_router
 from app.modules.size.size_api import router as size_router
 from app.modules.stock_orders.stock_orders_api import router as stock_orders_router
 
@@ -62,5 +63,6 @@ app.include_router(inventory_router)
 app.include_router(orders_router)
 app.include_router(inventory_movements_router)
 app.include_router(products_router)
+app.include_router(sales_router)
 app.include_router(size_router)
 app.include_router(stock_orders_router)
