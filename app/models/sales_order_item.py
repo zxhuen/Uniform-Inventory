@@ -42,7 +42,7 @@ class SalesOrderItem(Base):
     )
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
     product_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
-    sku_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
+    sku_snapshot: Mapped[str | None] = mapped_column(String(100), nullable=True)
     course_snapshot: Mapped[str | None] = mapped_column(String(150))
     gender_snapshot: Mapped[str | None] = mapped_column(String(20))
     size_snapshot: Mapped[str | None] = mapped_column(String(10))

@@ -32,7 +32,7 @@ class SalesOrderItemResponse(BaseModel):
     id: int
     product_id: int
     product_name_snapshot: str
-    sku_snapshot: str
+    sku_snapshot: str | None = None
     course_snapshot: str | None = None
     gender_snapshot: str | None = None
     size_snapshot: str | None = None

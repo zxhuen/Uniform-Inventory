@@ -32,7 +32,7 @@ Proposed flow for creating a sales order with line items. The client submits the
 
 Notes:
 - `reference_number` is generated server-side (e.g., UUID) and is not sent by the client.
-- Item pricing/snapshots (`product_name_snapshot`, `sku_snapshot`, course/gender/size/color snapshots, `unit_price_snapshot`) are resolved server-side from the referenced products (and related data) at creation time.
+- Item pricing/snapshots (`product_name_snapshot`, course/gender/size/color snapshots, `unit_price_snapshot`) are resolved server-side from the referenced products (and related data) at creation time. `sku_snapshot` is nullable and is currently stored as `null` because products do not expose an SKU field.
 - `total_amount` is computed server-side as the sum of `quantity * unit_price_snapshot` for all items.
 - Default statuses are set by the server/DB (e.g., `payment_status=unpaid`, `fulfillment_status=awaiting_stock`) unless your business rules require otherwise.
 

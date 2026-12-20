@@ -86,6 +86,7 @@ def _validate_items(items: Sequence[SalesOrderItemCreateSchema]) -> list[int]:
     if not items:
         raise SalesOrderValidationError("At least one item is required.")
 
+    # planning to change set to list since there are just a few items but idk, maybe we can just keep it as set for now since it's way more faster if I got like 200 items or something
     product_ids: list[int] = []
     seen: set[int] = set()
     for item in items:
@@ -143,7 +144,7 @@ def _build_order_item(
         sales_order_id=order_id,
         product_id=product.id,
         product_name_snapshot=product.name,
-        sku_snapshot=f"PRD-{product.id}",
+        sku_snapshot=None,
         course_snapshot=product.course.name if product.course is not None else None,
         gender_snapshot=product.gender,
         size_snapshot=product.size.name if product.size is not None else None,
