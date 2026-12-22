@@ -1,23 +1,91 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.models import User
 from app.modules.auth.auth_services import get_current_user
-from app.modules.sales.sales_schema import SalesOrderCreateSchema, SalesOrderResponse
+from app.modules.sales.sales_schema import (
+    SalesOrderCreateSchema,
+    SalesOrderDetailResponse,
+    SalesOrderResponse,
+    SalesProductOptionsResponse,
+    SalesProductResponse,
+)
 from app.modules.sales.sales_services import (
     SalesOrderConflictError,
     SalesOrderStudentCreateError,
     SalesOrderValidationError,
     create_sales_order,
+    list_sales_orders,
+    list_sales_product_options,
+    list_sales_products,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/sales-orders", tags=["sales-orders"])
+
+
+@router.get("/products", response_model=list[SalesProductResponse])
+async def list_products_for_sales_endpoint(
+    gender: str | None = Query(default=None, min_length=1),
+    size_id: int | None = Query(default=None, gt=0),
+    category_id: int | None = Query(default=None, gt=0),
+    course_id: int | None = Query(default=None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[SalesProductResponse]:
+    try:
+        products = await list_sales_products(
+            db=db,
+            gender=gender,
+            size_id=size_id,
+            category_id=category_id,
+            course_id=course_id,
+        )
+        return [SalesProductResponse.model_validate(product) for product in products]
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to retrieve products for sales")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to retrieve products for sales.",
+        ) from exc
+
+
+@router.get("/products/options", response_model=SalesProductOptionsResponse)
+async def list_product_filter_options_endpoint(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SalesProductOptionsResponse:
+    try:
+        return await list_sales_product_options(db)
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to retrieve product filter options")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to retrieve product options.",
+        ) from exc
+
+
+@router.get("/list-sales-order", response_model=list[SalesOrderDetailResponse])
+async def list_sales_orders_endpoint(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[SalesOrderDetailResponse]:
+    try:
+        orders = await list_sales_orders(db)
+        return [
+            SalesOrderDetailResponse.model_validate(order) for order in orders
+        ]
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to retrieve sales orders")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to retrieve sales orders.",
+        ) from exc
 
 
 @router.post("", response_model=SalesOrderResponse, status_code=status.HTTP_201_CREATED)

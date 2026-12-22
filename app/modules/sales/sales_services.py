@@ -4,15 +4,25 @@ import uuid
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
-from app.models import Course, Product, SalesOrder, SalesOrderItem, Student, User
+from app.models import (
+    Category,
+    Course,
+    Product,
+    SalesOrder,
+    SalesOrderItem,
+    Size,
+    Student,
+    User,
+)
 from app.modules.sales.sales_schema import (
     SalesOrderCreateSchema,
     SalesOrderItemCreateSchema,
+    SalesProductOptionsResponse,
     StudentForOrderSchema,
 )
 
@@ -27,6 +37,103 @@ class SalesOrderStudentCreateError(Exception):
 
 class SalesOrderConflictError(Exception):
     """Raised when database constraints prevent order creation."""
+
+
+async def list_sales_products(
+    db: AsyncSession,
+    gender: str | None = None,
+    size_id: int | None = None,
+    category_id: int | None = None,
+    course_id: int | None = None,
+) -> list[Product]:
+    statement = (
+        select(Product)
+        .options(
+            joinedload(Product.category),
+            joinedload(Product.size),
+        )
+        .where(Product.is_active.is_(True))
+    )
+
+    if gender is not None:
+        statement = statement.where(
+            func.lower(Product.gender) == gender.strip().lower()
+        )
+    if size_id is not None:
+        statement = statement.where(Product.size_id == size_id)
+    if category_id is not None:
+        statement = statement.where(Product.category_id == category_id)
+    if course_id is not None:
+        statement = statement.where(Product.course_id == course_id)
+
+    statement = statement.order_by(Product.name, Product.id)
+    result = await db.execute(statement)
+    return list(result.unique().scalars().all())
+
+
+async def list_sales_product_options(
+    db: AsyncSession,
+) -> SalesProductOptionsResponse:
+    categories_result = await db.scalars(
+        select(Category)
+        .join(Product, Product.category_id == Category.id)
+        .where(
+            Category.is_active.is_(True),
+            Product.is_active.is_(True),
+        )
+        .distinct()
+        .order_by(Category.name, Category.id)
+    )
+    sizes_result = await db.scalars(
+        select(Size)
+        .join(Product, Product.size_id == Size.id)
+        .where(
+            Size.is_active.is_(True),
+            Product.is_active.is_(True),
+        )
+        .distinct()
+        .order_by(Size.name, Size.id)
+    )
+    courses_result = await db.scalars(
+        select(Course)
+        .join(Product, Product.course_id == Course.id)
+        .where(
+            Course.is_active.is_(True),
+            Product.is_active.is_(True),
+        )
+        .distinct()
+        .order_by(Course.name, Course.id)
+    )
+    genders_result = await db.scalars(
+        select(Product.gender)
+        .where(
+            Product.is_active.is_(True),
+            Product.gender.is_not(None),
+        )
+        .distinct()
+        .order_by(Product.gender)
+    )
+
+    return SalesProductOptionsResponse(
+        categories=list(categories_result.all()),
+        sizes=list(sizes_result.all()),
+        courses=list(courses_result.all()),
+        genders=list(genders_result.all()),
+    )
+
+
+async def list_sales_orders(db: AsyncSession) -> list[SalesOrder]:
+    statement = (
+        select(SalesOrder)
+        .options(
+            selectinload(SalesOrder.items),
+            joinedload(SalesOrder.student),
+            joinedload(SalesOrder.creator),
+        )
+        .order_by(SalesOrder.created_at.desc(), SalesOrder.id)
+    )
+    result = await db.execute(statement)
+    return list(result.unique().scalars().all())
 
 
 async def _find_student(db: AsyncSession, student_id: int) -> Student | None:
