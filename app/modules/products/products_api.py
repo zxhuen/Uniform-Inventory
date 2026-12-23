@@ -16,6 +16,7 @@ from app.modules.products.products_schema import (
     ProductUpdateSchema,
 )
 from app.modules.products.products_services import (
+    InvalidProductGender,
     ProductAlreadyExists,
     ProductNotFound,
     ProductPriceHistoryNotFound,
@@ -140,6 +141,11 @@ async def create_product(
             detail=str(exc),
         ) from exc
     except ProductReferenceNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except InvalidProductGender as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),

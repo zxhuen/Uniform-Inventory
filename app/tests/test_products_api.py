@@ -85,7 +85,7 @@ def test_create_product_initializes_related_records(
             "course_id": course.id,
             "name": "Product API Test Uniform",
             "description": "A product created by the API test.",
-            "gender": "Unisex",
+            "gender": "M",
             "size_id": size.id,
             "unit_price": "25.00",
         },
@@ -454,6 +454,53 @@ def test_create_product_rejects_invalid_payload(client, product_references):
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("gender", ["M", "F", None])
+def test_create_product_accepts_only_capital_m_or_f_gender(
+    client,
+    product_references,
+    gender,
+):
+    _, category, _, _ = product_references
+
+    response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": f"Gender {gender} product",
+            "gender": gender,
+            "unit_price": "12.00",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["gender"] == gender
+
+
+@pytest.mark.parametrize(
+    "gender",
+    ["m", "f", "Male", "Female", "Unisex", "MM"],
+)
+def test_create_product_rejects_invalid_gender(
+    client,
+    product_references,
+    gender,
+):
+    _, category, _, _ = product_references
+
+    response = client.post(
+        "/products/add-product",
+        json={
+            "category_id": category.id,
+            "name": f"Invalid gender {gender} product",
+            "gender": gender,
+            "unit_price": "12.00",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "gender" in response.json()["detail"].casefold()
 
 
 def test_edit_product_updates_fields_and_price_history(

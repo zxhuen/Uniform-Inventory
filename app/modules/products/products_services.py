@@ -37,6 +37,10 @@ class ProductAlreadyExists(Exception):
     pass
 
 
+class InvalidProductGender(Exception):
+    pass
+
+
 def _is_duplicate_course_product_name(error: IntegrityError) -> bool:
     if (
         getattr(error.orig, "sqlstate", None) == "23505"
@@ -90,6 +94,9 @@ async def add_product(
     product_data: ProductCreateSchema,
     created_by: User,
 ) -> Product:
+    if product_data.gender not in (None, "M", "F"):
+        raise InvalidProductGender("gender must be 'M' or 'F'.")
+
     category = await db.scalar(
         select(Category).where(
             Category.id == product_data.category_id,

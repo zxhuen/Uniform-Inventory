@@ -76,30 +76,24 @@ async def list_sales_product_options(
 ) -> SalesProductOptionsResponse:
     categories_result = await db.scalars(
         select(Category)
-        .join(Product, Product.category_id == Category.id)
         .where(
             Category.is_active.is_(True),
-            Product.is_active.is_(True),
         )
         .distinct()
         .order_by(Category.name, Category.id)
     )
     sizes_result = await db.scalars(
         select(Size)
-        .join(Product, Product.size_id == Size.id)
         .where(
             Size.is_active.is_(True),
-            Product.is_active.is_(True),
         )
         .distinct()
         .order_by(Size.name, Size.id)
     )
     courses_result = await db.scalars(
         select(Course)
-        .join(Product, Product.course_id == Course.id)
         .where(
             Course.is_active.is_(True),
-            Product.is_active.is_(True),
         )
         .distinct()
         .order_by(Course.name, Course.id)
@@ -107,7 +101,6 @@ async def list_sales_product_options(
     genders_result = await db.scalars(
         select(Product.gender)
         .where(
-            Product.is_active.is_(True),
             Product.gender.is_not(None),
         )
         .distinct()

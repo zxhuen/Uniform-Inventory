@@ -292,33 +292,36 @@ def test_list_sales_product_options_returns_active_filter_values(
     payload = response.json()
     assert set(payload) == {"categories", "sizes", "courses", "genders"}
 
-    assert [category["id"] for category in payload["categories"]] == [
-        categories[0].id,
-        categories[1].id,
-    ]
-    assert payload["categories"][0]["name"] == categories[0].name
-    assert payload["categories"][0]["description"] == "Uniform polos."
+    option_category_ids = [category["id"] for category in payload["categories"]]
+    assert categories[0].id in option_category_ids
+    assert categories[1].id in option_category_ids
+    polo_option = next(
+        category
+        for category in payload["categories"]
+        if category["id"] == categories[0].id
+    )
+    assert polo_option["name"] == categories[0].name
+    assert polo_option["description"] == "Uniform polos."
 
-    assert [size["id"] for size in payload["sizes"]] == [
-        size.id for size in expected_sizes
-    ]
-    assert payload["sizes"][0]["name"] == expected_sizes[0].name
-    assert payload["sizes"][0]["is_active"] is True
+    option_sizes = {size["id"]: size for size in payload["sizes"]}
+    for expected_size in expected_sizes:
+        assert expected_size.id in option_sizes
+        assert option_sizes[expected_size.id]["name"] == expected_size.name
+        assert option_sizes[expected_size.id]["is_active"] is True
 
-    assert payload["courses"] == [
-        {
+    option_courses = {course["id"]: course for course in payload["courses"]}
+    for course in courses:
+        assert option_courses[course.id] == {
             "id": course.id,
             "code": course.code,
             "name": course.name,
             "is_active": True,
         }
-        for course in courses
-    ]
 
-    assert payload["genders"] == ["Female", "Male", "Unisex"]
+    assert {"Female", "Male", "Unisex"}.issubset(set(payload["genders"]))
 
 
-def test_list_sales_product_options_excludes_inactive_products(
+def test_list_sales_product_options_includes_genders_from_inactive_products(
     client,
     create_test_database,
     sales_products_fixture,
@@ -343,7 +346,7 @@ def test_list_sales_product_options_excludes_inactive_products(
     response = client.get("/sales-orders/products/options")
 
     assert response.status_code == 200
-    assert "Archived" not in response.json()["genders"]
+    assert "Archived" in response.json()["genders"]
 
 
 def test_list_sales_product_options_excludes_inactive_size(

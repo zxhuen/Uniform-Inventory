@@ -38,7 +38,7 @@ def inventory_movement_products(client, create_test_database, cleanup):
         json={
             "category_id": category_one.id,
             "name": "First movement product",
-            "gender": "Unisex",
+            "gender": "M",
             "unit_price": "10.00",
         },
     )
@@ -125,7 +125,7 @@ def test_list_inventory_movements_filters_by_category_product_and_type(
     assert movement["product"]["category_id"] == category_one.id
     assert movement["product"]["course_id"] is None
     assert movement["product"]["name"] == "First movement product"
-    assert movement["product"]["gender"] == "Unisex"
+    assert movement["product"]["gender"] == "M"
     assert movement["product"]["description"] is None
     assert movement["product"]["size_id"] is None
     assert movement["product"]["unit_price"] == "10.00"
