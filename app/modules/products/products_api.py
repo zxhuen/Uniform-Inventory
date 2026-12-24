@@ -191,6 +191,11 @@ async def edit_product(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to update product.",
         ) from exc
+    except InvalidProductGender as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except SQLAlchemyError as exc:
         logger.exception("Failed to update product")
         raise HTTPException(

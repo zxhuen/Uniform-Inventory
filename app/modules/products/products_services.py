@@ -187,6 +187,12 @@ async def update_product(
     product_id: int,
     product_data: ProductUpdateSchema,
 ) -> Product:
+    if (
+        "gender" in product_data.model_fields_set
+        and product_data.gender not in (None, "M", "F")
+    ):
+        raise InvalidProductGender("gender must be 'M' or 'F'.")
+
     try:
         product = await db.scalar(
             select(Product)
