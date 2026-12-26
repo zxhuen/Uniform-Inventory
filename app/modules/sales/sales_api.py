@@ -1,4 +1,5 @@
 import logging
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,6 +14,15 @@ from app.modules.sales.sales_schema import (
     SalesOrderResponse,
     SalesProductOptionsResponse,
     SalesProductResponse,
+    SalesReleaseCreateSchema,
+    SalesReleaseResponse,
+)
+from app.modules.sales.sales_release_services import (
+    SalesReleaseConflictError,
+    SalesReleaseItemNotFoundError,
+    SalesReleaseOrderNotFoundError,
+    SalesReleaseValidationError,
+    create_sales_release,
 )
 from app.modules.sales.sales_services import (
     SalesOrderConflictError,
@@ -117,4 +127,48 @@ async def create_sales_order_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to create sales order.",
+        ) from exc
+
+
+@router.post(
+    "/{sales_order_id}/releases",
+    response_model=SalesReleaseResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_sales_release_endpoint(
+    sales_order_id: UUID,
+    payload: SalesReleaseCreateSchema,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SalesReleaseResponse:
+    try:
+        return await create_sales_release(
+            db=db,
+            sales_order_id=sales_order_id,
+            schema=payload,
+            current_user=current_user,
+        )
+    except (
+        SalesReleaseOrderNotFoundError,
+        SalesReleaseItemNotFoundError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SalesReleaseValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except SalesReleaseConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logger.exception("Failed to create sales release")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to create sales release.",
         ) from exc

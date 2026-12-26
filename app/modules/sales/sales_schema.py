@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models import FulfillmentStatus, PaymentStatus
 from app.modules.Categories.category_schema import CategoryResponse
@@ -116,3 +116,38 @@ class SalesOrderDetailResponse(BaseModel):
     items: list[SalesOrderItemResponse] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
+
+
+class SalesReleaseItemCreateSchema(BaseModel):
+    product_id: int = Field(..., gt=0)
+    quantity: int = Field(..., gt=0)
+
+
+class SalesReleaseCreateSchema(BaseModel):
+    items: list[SalesReleaseItemCreateSchema] = Field(..., min_length=1)
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def product_ids_must_be_unique(self) -> "SalesReleaseCreateSchema":
+        product_ids = [item.product_id for item in self.items]
+        if len(product_ids) != len(set(product_ids)):
+            raise ValueError("Each product_id may only appear once per release.")
+        return self
+
+
+class SalesReleaseItemResponse(BaseModel):
+    id: int
+    sales_order_item_id: int
+    product_id: int
+    quantity_released: int
+
+
+class SalesReleaseResponse(BaseModel):
+    id: UUID
+    sales_order_id: UUID
+    released_by: UUID
+    released_at: datetime
+    notes: str | None = None
+    created_at: datetime
+    fulfillment_status: FulfillmentStatus
+    items: list[SalesReleaseItemResponse] = Field(default_factory=list)
